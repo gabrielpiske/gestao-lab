@@ -46,11 +46,26 @@ body {
 ==================================================== */
 
 .labtrack-sidebar {
-  width: var(--lt-sidebar-width);
-  min-width: var(--lt-sidebar-width);
+  --bs-offcanvas-width: var(--lt-sidebar-width);
   background: var(--lt-sidebar-bg);
   border-right: 1px solid var(--lt-border);
   transition: var(--lt-transition);
+}
+
+@media (min-width: 768px) {
+  .labtrack-sidebar {
+    width: var(--lt-sidebar-width);
+    min-width: var(--lt-sidebar-width);
+  }
+}
+
+@media (max-width: 767.98px) {
+  .labtrack-sidebar.offcanvas-md {
+    width: var(--lt-sidebar-width);
+    max-width: 82vw;
+    height: 100vh;
+    background: var(--lt-sidebar-bg);
+  }
 }
 
 .labtrack-sidebar .nav-link {

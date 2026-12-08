@@ -4,8 +4,8 @@
 //
 // Nenhuma configuração de produção fica versionada: no deploy ela vem do
 // endpoint /api/firebase-config, alimentado pelas variáveis de ambiente da
-// Vercel. Esses identificadores precisam chegar ao navegador para o SDK Web
-// funcionar; portanto não substituem as regras do Firestore e do Auth.
+// Vercel. Para desenvolvimento local sem Vercel, o modo emulador utiliza uma
+// configuração local fictícia (demo-labtrack) antes da chamada HTTP.
 
 import { initializeApp, getApps, getApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import {
@@ -17,16 +17,44 @@ import {
   connectFirestoreEmulator,
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
-const response = await fetch("/api/firebase-config", { cache: "no-store" });
-if (!response.ok) {
-  throw new Error("Não foi possível carregar a configuração do Firebase.");
+const useEmulator =
+  Boolean(window.USE_FIREBASE_EMULATOR) ||
+  localStorage.getItem("USE_FIREBASE_EMULATOR") === "true";
+
+async function resolveFirebaseConfig() {
+  if (useEmulator) {
+    return {
+      apiKey: "demo-labtrack-local-key",
+      authDomain: "localhost",
+      projectId: window.FIREBASE_EMULATOR_PROJECT_ID || "demo-labtrack",
+      storageBucket: "demo-labtrack.appspot.com",
+      messagingSenderId: "000000000000",
+      appId: "1:000000000000:web:demolabtrack",
+    };
+  }
+
+  const response = await fetch("/api/firebase-config", { cache: "no-store" });
+  if (!response.ok) {
+    throw new Error("Não foi possível carregar a configuração do Firebase.");
+  }
+
+  const config = await response.json();
+  const requiredConfigKeys = [
+    "apiKey",
+    "authDomain",
+    "projectId",
+    "storageBucket",
+    "messagingSenderId",
+    "appId",
+  ];
+  if (!requiredConfigKeys.every((key) => typeof config[key] === "string" && config[key])) {
+    throw new Error("A configuração do Firebase está incompleta.");
+  }
+
+  return config;
 }
 
-export const firebaseConfig = await response.json();
-const requiredConfigKeys = ["apiKey", "authDomain", "projectId", "storageBucket", "messagingSenderId", "appId"];
-if (!requiredConfigKeys.every((key) => typeof firebaseConfig[key] === "string" && firebaseConfig[key])) {
-  throw new Error("A configuração do Firebase está incompleta.");
-}
+export const firebaseConfig = await resolveFirebaseConfig();
 
 // Segundo app do Firebase, usado apenas para o admin criar novos usuários
 // sem perder a própria sessão logada (ver js/admin-users.js).
@@ -41,9 +69,8 @@ export const auth = getAuth(app);
 export const secondaryAuth = getAuth(secondaryApp);
 export const db = getFirestore(app);
 
-// Defina window.USE_FIREBASE_EMULATOR = true no console do navegador (ou aqui)
-// durante o desenvolvimento local para usar os emuladores em vez do projeto real.
-if (window.USE_FIREBASE_EMULATOR) {
-  connectAuthEmulator(auth, "http://127.0.0.1:9099");
+if (useEmulator) {
+  connectAuthEmulator(auth, "http://127.0.0.1:9099", { disableWarnings: true });
+  connectAuthEmulator(secondaryAuth, "http://127.0.0.1:9099", { disableWarnings: true });
   connectFirestoreEmulator(db, "127.0.0.1", 8080);
 }

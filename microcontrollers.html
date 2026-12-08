@@ -60,13 +60,21 @@
           <div class="modal-body row g-3">
             <input type="hidden" id="micro-id">
 
-            <div class="col-12 col-md-7">
+            <div class="col-12 col-md-5">
               <label class="form-label small text-body-secondary">Nome / Modelo <span class="text-danger">*</span></label>
               <input type="text" id="micro-name" class="form-control" placeholder="ex.: Arduino Uno R3, ESP32 DevKit V1, Pico W" required>
             </div>
-            <div class="col-12 col-md-5">
+            <div class="col-12 col-md-4">
               <label class="form-label small text-body-secondary">Família / Arquitetura <span class="text-danger">*</span></label>
               <select id="micro-family" class="form-select" required></select>
+            </div>
+            <div class="col-12 col-md-3">
+              <label class="form-label small text-body-secondary">Status operacional</label>
+              <select id="micro-status" class="form-select">
+                <option value="DISPONIVEL">Disponível</option>
+                <option value="MANUTENCAO">Em manutenção</option>
+                <option value="INDISPONIVEL">Indisponível</option>
+              </select>
             </div>
 
             <div class="col-6 col-md-4">
@@ -136,6 +144,27 @@
             <button type="submit" class="btn btn-primary">Confirmar empréstimo</button>
           </div>
         </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: histórico de empréstimos do microcontrolador -->
+  <div class="modal fade" id="micro-history-modal" tabindex="-1">
+    <div class="modal-dialog modal-lg">
+      <div class="modal-content">
+        <div class="modal-header">
+          <h5 class="modal-title h6 d-flex align-items-center gap-2">
+            <i class="bi bi-clock-history text-primary"></i>
+            <span id="micro-history-title">Histórico do microcontrolador</span>
+          </h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+        </div>
+        <div class="modal-body small" id="micro-history-body">
+          <p class="text-body-secondary mb-0">Carregando...</p>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-dismiss="modal">Fechar</button>
+        </div>
       </div>
     </div>
   </div>

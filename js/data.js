@@ -27,6 +27,8 @@ function uid() {
   return crypto.randomUUID();
 }
 
+const VALID_OPERATIONAL_STATUSES = ["DISPONIVEL", "MANUTENCAO", "INDISPONIVEL"];
+
 /* ============================== TIPOS DE COMPONENTE ============================== */
 // Cada tipo guarda seus atributos e as opções de cada atributo embutidos no
 // próprio documento (array). Para um laboratório didático isso é bem mais
@@ -34,6 +36,15 @@ function uid() {
 // limite de 1MB do Firestore.
 
 const componentTypesCol = collection(db, "componentTypes");
+const componentsCol = collection(db, "components");
+const movementsCol = collection(db, "stockMovements");
+const toolsCol = collection(db, "tools");
+const toolLoansCol = collection(db, "toolLoans");
+const microcontrollersCol = collection(db, "microcontrollers");
+const microcontrollerLoansCol = collection(db, "microcontrollerLoans");
+const kitsCol = collection(db, "kits");
+const kitLoansCol = collection(db, "kitLoans");
+const usersCol = collection(db, "users");
 
 export async function listComponentTypes() {
   const snap = await getDocs(query(componentTypesCol, orderBy("name")));
@@ -62,6 +73,15 @@ export async function updateComponentType(id, patch) {
 }
 
 export async function deleteComponentType(id) {
+  const usedCountSnap = await getCountFromServer(
+    query(componentsCol, where("componentTypeId", "==", id))
+  );
+  const usedCount = usedCountSnap.data().count;
+  if (usedCount > 0) {
+    throw new Error(
+      `Não é possível excluir este tipo pois existem ${usedCount} componente(s) cadastrado(s) utilizando-o.`
+    );
+  }
   await deleteDoc(doc(db, "componentTypes", id));
 }
 
@@ -114,8 +134,6 @@ export async function deleteOption(typeId, attributeId, optionId) {
 
 /* ============================== COMPONENTES ============================== */
 
-const componentsCol = collection(db, "components");
-
 /** O Firestore não filtra texto livre nativamente; para o volume típico de um
  *  laboratório (algumas centenas/milhares de itens), carregamos e filtramos
  *  no cliente — simples e rápido o suficiente para este caso de uso. */
@@ -147,9 +165,16 @@ export async function getComponent(id) {
 }
 
 export async function createComponent(data) {
-  const critical = data.quantity <= data.minQuantity;
+  const quantity = Number(data.quantity ?? 0);
+  const minQuantity = Number(data.minQuantity ?? 0);
+  if (quantity < 0 || minQuantity < 0) {
+    throw new Error("Quantidade e estoque mínimo não podem ser negativos.");
+  }
+  const critical = quantity <= minQuantity;
   return addDoc(componentsCol, {
     ...data,
+    quantity,
+    minQuantity,
     critical,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
@@ -158,22 +183,46 @@ export async function createComponent(data) {
 
 export async function updateComponent(id, patch) {
   const current = await getComponent(id);
-  const quantity = patch.quantity ?? current.quantity;
-  const minQuantity = patch.minQuantity ?? current.minQuantity;
+  if (!current) throw new Error("Componente não encontrado.");
+  const quantity = Number(patch.quantity ?? current.quantity);
+  const minQuantity = Number(patch.minQuantity ?? current.minQuantity);
+  if (quantity < 0 || minQuantity < 0) {
+    throw new Error("Quantidade e estoque mínimo não podem ser negativos.");
+  }
   await updateDoc(doc(db, "components", id), {
     ...patch,
+    quantity,
+    minQuantity,
     critical: quantity <= minQuantity,
     updatedAt: serverTimestamp(),
   });
 }
 
 export async function deleteComponent(id) {
+  const [kits, activeKitLoans] = await Promise.all([listKits(), listActiveKitLoans()]);
+
+  const linkedActiveLoans = activeKitLoans.filter((l) =>
+    (l.items || []).some((i) => i.componentId === id)
+  );
+  if (linkedActiveLoans.length > 0) {
+    const names = linkedActiveLoans.map((l) => l.kitName).join(", ");
+    throw new Error(
+      `Não é possível excluir este componente pois há empréstimo(s) de kit ativo(s) vinculado(s): ${names}.`
+    );
+  }
+
+  const linkedKits = kits.filter((k) => (k.items || []).some((i) => i.componentId === id));
+  if (linkedKits.length > 0) {
+    const names = linkedKits.map((k) => k.name).join(", ");
+    throw new Error(
+      `Não é possível excluir este componente pois ele faz parte do(s) kit(s): ${names}. Remova-o do kit primeiro.`
+    );
+  }
+
   await deleteDoc(doc(db, "components", id));
 }
 
 /* ============================== ESTOQUE (MOVIMENTAÇÕES) ============================== */
-
-const movementsCol = collection(db, "stockMovements");
 
 export async function listMovementsByComponent(componentId, max = 30) {
   const snap = await getDocs(
@@ -188,9 +237,14 @@ export async function listRecentMovements(max = 30) {
 }
 
 /** Registra a movimentação e atualiza a quantidade do componente de forma
- *  atômica usando uma transação — evita corrida entre dois docentes dando
+ *  atômica usando uma transação — evita corrida entre dois usuários dando
  *  baixa no mesmo componente ao mesmo tempo. */
 export async function registerMovement(componentId, { type, reason, quantity, notes }, user) {
+  const qty = Number(quantity);
+  if (!Number.isFinite(qty) || qty <= 0) {
+    throw new Error("A quantidade movimentada deve ser maior que zero.");
+  }
+
   const componentRef = doc(db, "components", componentId);
   const movementRef = doc(movementsCol);
 
@@ -199,7 +253,7 @@ export async function registerMovement(componentId, { type, reason, quantity, no
     if (!componentSnap.exists()) throw new Error("Componente não encontrado.");
     const component = componentSnap.data();
 
-    const delta = type === "ENTRADA" ? quantity : -quantity;
+    const delta = type === "ENTRADA" ? qty : -qty;
     const newQuantity = component.quantity + delta;
 
     if (newQuantity < 0) {
@@ -218,7 +272,7 @@ export async function registerMovement(componentId, { type, reason, quantity, no
       componentInternalCode: component.internalCode || null,
       type,
       reason,
-      quantity,
+      quantity: qty,
       notes: notes || "",
       userId: user.uid,
       userName: user.name,
@@ -229,9 +283,6 @@ export async function registerMovement(componentId, { type, reason, quantity, no
 
 /* ============================== FERRAMENTAS ============================== */
 
-const toolsCol = collection(db, "tools");
-const toolLoansCol = collection(db, "toolLoans");
-
 export async function listTools({ status, q } = {}) {
   let constraints = [orderBy("name")];
   if (status) constraints = [where("status", "==", status), ...constraints];
@@ -241,7 +292,9 @@ export async function listTools({ status, q } = {}) {
   if (q) {
     const needle = normalize(q);
     items = items.filter((t) =>
-      [t.name, t.manufacturer, t.model, t.patrimonio].filter(Boolean).some((f) => normalize(f).includes(needle))
+      [t.name, t.manufacturer, t.model, t.patrimonio, t.location]
+        .filter(Boolean)
+        .some((f) => normalize(f).includes(needle))
     );
   }
 
@@ -254,19 +307,48 @@ export async function getTool(id) {
 }
 
 export async function createTool(data) {
+  const initialStatus = VALID_OPERATIONAL_STATUSES.includes(data.status)
+    ? data.status
+    : "DISPONIVEL";
   return addDoc(toolsCol, {
     ...data,
-    status: "DISPONIVEL",
+    status: initialStatus,
     currentLoan: null,
     createdAt: serverTimestamp(),
   });
 }
 
 export async function updateTool(id, patch) {
-  await updateDoc(doc(db, "tools", id), patch);
+  const current = await getTool(id);
+  if (!current) throw new Error("Ferramenta não encontrada.");
+
+  const nextPatch = { ...patch };
+  if (current.status === "EMPRESTADA") {
+    if (nextPatch.status && nextPatch.status !== "EMPRESTADA") {
+      throw new Error(
+        "Não é possível alterar o status operacional enquanto a ferramenta está emprestada. Registre a devolução primeiro."
+      );
+    }
+    delete nextPatch.status;
+    delete nextPatch.currentLoan;
+  } else if (nextPatch.status) {
+    if (!VALID_OPERATIONAL_STATUSES.includes(nextPatch.status)) {
+      throw new Error("Status operacional inválido.");
+    }
+    nextPatch.currentLoan = null;
+  }
+
+  await updateDoc(doc(db, "tools", id), nextPatch);
 }
 
 export async function deleteTool(id) {
+  const current = await getTool(id);
+  if (!current) throw new Error("Ferramenta não encontrada.");
+  if (current.status === "EMPRESTADA") {
+    throw new Error(
+      "Não é possível excluir uma ferramenta atualmente emprestada. Registre a devolução primeiro."
+    );
+  }
   await deleteDoc(doc(db, "tools", id));
 }
 
@@ -318,7 +400,7 @@ export async function createLoan(toolId, { expectedReturnAt, notes }, user) {
   });
 }
 
-export async function returnLoan(toolId, loanId) {
+export async function returnLoan(toolId, loanId, actorUser = null) {
   const toolRef = doc(db, "tools", toolId);
   const loanRef = doc(db, "toolLoans", loanId);
 
@@ -327,15 +409,18 @@ export async function returnLoan(toolId, loanId) {
     if (!loanSnap.exists()) throw new Error("Empréstimo não encontrado.");
     if (loanSnap.data().returnedAt) throw new Error("Este empréstimo já foi devolvido.");
 
-    tx.update(loanRef, { returnedAt: serverTimestamp() });
+    const loanPatch = { returnedAt: serverTimestamp() };
+    if (actorUser?.uid) {
+      loanPatch.returnedByUid = actorUser.uid;
+      loanPatch.returnedByName = actorUser.name || "";
+    }
+
+    tx.update(loanRef, loanPatch);
     tx.update(toolRef, { status: "DISPONIVEL", currentLoan: null });
   });
 }
 
 /* ============================== MICROCONTROLADORES ============================== */
-
-const microcontrollersCol = collection(db, "microcontrollers");
-const microcontrollerLoansCol = collection(db, "microcontrollerLoans");
 
 export async function listMicrocontrollers({ status, family, q } = {}) {
   let constraints = [orderBy("name")];
@@ -362,19 +447,48 @@ export async function getMicrocontroller(id) {
 }
 
 export async function createMicrocontroller(data) {
+  const initialStatus = VALID_OPERATIONAL_STATUSES.includes(data.status)
+    ? data.status
+    : "DISPONIVEL";
   return addDoc(microcontrollersCol, {
     ...data,
-    status: "DISPONIVEL",
+    status: initialStatus,
     currentLoan: null,
     createdAt: serverTimestamp(),
   });
 }
 
 export async function updateMicrocontroller(id, patch) {
-  await updateDoc(doc(db, "microcontrollers", id), patch);
+  const current = await getMicrocontroller(id);
+  if (!current) throw new Error("Microcontrolador não encontrado.");
+
+  const nextPatch = { ...patch };
+  if (current.status === "EMPRESTADA") {
+    if (nextPatch.status && nextPatch.status !== "EMPRESTADA") {
+      throw new Error(
+        "Não é possível alterar o status operacional enquanto o microcontrolador está emprestado. Registre a devolução primeiro."
+      );
+    }
+    delete nextPatch.status;
+    delete nextPatch.currentLoan;
+  } else if (nextPatch.status) {
+    if (!VALID_OPERATIONAL_STATUSES.includes(nextPatch.status)) {
+      throw new Error("Status operacional inválido.");
+    }
+    nextPatch.currentLoan = null;
+  }
+
+  await updateDoc(doc(db, "microcontrollers", id), nextPatch);
 }
 
 export async function deleteMicrocontroller(id) {
+  const current = await getMicrocontroller(id);
+  if (!current) throw new Error("Microcontrolador não encontrado.");
+  if (current.status === "EMPRESTADA") {
+    throw new Error(
+      "Não é possível excluir um microcontrolador atualmente emprestado. Registre a devolução primeiro."
+    );
+  }
   await deleteDoc(doc(db, "microcontrollers", id));
 }
 
@@ -431,7 +545,7 @@ export async function createMicrocontrollerLoan(microcontrollerId, { expectedRet
   });
 }
 
-export async function returnMicrocontrollerLoan(microcontrollerId, loanId) {
+export async function returnMicrocontrollerLoan(microcontrollerId, loanId, actorUser = null) {
   const microcontrollerRef = doc(db, "microcontrollers", microcontrollerId);
   const loanRef = doc(db, "microcontrollerLoans", loanId);
 
@@ -440,15 +554,18 @@ export async function returnMicrocontrollerLoan(microcontrollerId, loanId) {
     if (!loanSnap.exists()) throw new Error("Empréstimo não encontrado.");
     if (loanSnap.data().returnedAt) throw new Error("Este empréstimo já foi devolvido.");
 
-    tx.update(loanRef, { returnedAt: serverTimestamp() });
+    const loanPatch = { returnedAt: serverTimestamp() };
+    if (actorUser?.uid) {
+      loanPatch.returnedByUid = actorUser.uid;
+      loanPatch.returnedByName = actorUser.name || "";
+    }
+
+    tx.update(loanRef, loanPatch);
     tx.update(microcontrollerRef, { status: "DISPONIVEL", currentLoan: null });
   });
 }
 
 /* ============================== KITS DE AULAS PRÁTICAS ============================== */
-
-const kitsCol = collection(db, "kits");
-const kitLoansCol = collection(db, "kitLoans");
 
 export async function listKits({ q } = {}) {
   const snap = await getDocs(query(kitsCol, orderBy("name")));
@@ -468,6 +585,11 @@ export async function listKits({ q } = {}) {
 
 export async function getKit(id) {
   const snap = await getDoc(doc(db, "kits", id));
+  return snap.exists() ? { id: snap.id, ...snap.data() } : null;
+}
+
+export async function getKitLoan(loanId) {
+  const snap = await getDoc(doc(db, "kitLoans", loanId));
   return snap.exists() ? { id: snap.id, ...snap.data() } : null;
 }
 
@@ -492,12 +614,21 @@ export async function updateKit(id, patch) {
 }
 
 export async function deleteKit(id) {
+  const activeSnap = await getDocs(
+    query(kitLoansCol, where("kitId", "==", id), where("status", "==", "ATIVO"), fsLimit(1))
+  );
+  if (!activeSnap.empty) {
+    throw new Error(
+      "Não é possível excluir um kit que possui retiradas em aberto. Registre a devolução antes de excluir."
+    );
+  }
   await deleteDoc(doc(db, "kits", id));
 }
 
 /**
  * Retira/reserva um kit com 1-Clique.
  * Executa uma transação no Firestore para garantir baixas no estoque de forma atômica.
+ * Não armazena e-mail do usuário no documento de empréstimo (proteção de privacidade/LGPD).
  */
 export async function borrowKit(kitId, { expectedReturnAt, notes }, user) {
   const kitRef = doc(db, "kits", kitId);
@@ -581,14 +712,13 @@ export async function borrowKit(kitId, { expectedReturnAt, notes }, user) {
     const parsedDate = parseDateInput(expectedReturnAt);
     const expectedReturnTimestamp = parsedDate ? Timestamp.fromDate(parsedDate) : null;
 
-    // 3. Criar empréstimo do kit
+    // 3. Criar empréstimo do kit (sem userEmail por privacidade/LGPD)
     const kitLoanData = {
       kitId,
       kitName: kit.name,
       targetClass: kit.targetClass || "",
       userId: user.uid,
       userName: user.name,
-      userEmail: user.email || "",
       items: kit.items,
       borrowedAt: serverTimestamp(),
       expectedReturnAt: expectedReturnTimestamp,
@@ -604,11 +734,21 @@ export async function borrowKit(kitId, { expectedReturnAt, notes }, user) {
 }
 
 /**
- * Devolve um kit com 1-Clique.
- * Executa uma transação atômica que repõe os estoques dos componentes do kit
- * e registra as entradas no histórico de movimentações.
+ * Devolve um kit (100% em 1-Clique ou com baixa parcial por avaria/consumo).
+ * Registra as entradas no estoque em nome de quem efetivou a devolução (`actorUser`),
+ * respeitando `request.resource.data.userId == request.auth.uid` nas firestore.rules.
+ *
+ * @param {string} loanId ID do empréstimo em `kitLoans`
+ * @param {{ uid: string, name: string }} actorUser Usuário autenticado que está registrando a devolução
+ * @param {{ returnedQuantities?: Record<string, number> | null, returnNotes?: string }} options
  */
-export async function returnKitLoan(loanId) {
+export async function returnKitLoan(loanId, actorUser, options = {}) {
+  if (!actorUser || !actorUser.uid) {
+    throw new Error("Sessão de usuário inválida para registrar devolução do kit.");
+  }
+
+  const { returnedQuantities = null, returnNotes = "" } = options;
+  const cleanReturnNotes = String(returnNotes || "").trim();
   const loanRef = doc(db, "kitLoans", loanId);
 
   await runTransaction(db, async (tx) => {
@@ -633,14 +773,40 @@ export async function returnKitLoan(loanId) {
 
     const stockUpdates = [];
     const movementRecords = [];
+    const returnedItems = [];
+    let totalLostCount = 0;
+    const isThirdPartyReturn = actorUser.uid !== loan.userId;
 
     for (let i = 0; i < loan.items.length; i++) {
       const item = loan.items[i];
       const compSnap = componentSnaps[i];
+      const borrowedQty = Number(item.quantity || 1);
 
-      if (compSnap.exists()) {
+      let returnQty = borrowedQty;
+      if (returnedQuantities && Object.prototype.hasOwnProperty.call(returnedQuantities, item.componentId)) {
+        returnQty = Number(returnedQuantities[item.componentId]);
+      }
+
+      if (!Number.isInteger(returnQty) || returnQty < 0 || returnQty > borrowedQty) {
+        throw new Error(
+          `Quantidade devolvida inválida para "${item.componentTypeName || "Componente"}" (deve ser entre 0 e ${borrowedQty}).`
+        );
+      }
+
+      const lostQty = borrowedQty - returnQty;
+      totalLostCount += lostQty;
+
+      returnedItems.push({
+        componentId: item.componentId,
+        componentTypeName: item.componentTypeName || "Componente",
+        internalCode: item.internalCode || null,
+        borrowedQty,
+        returnedQty: returnQty,
+        lostQty,
+      });
+
+      if (compSnap.exists() && returnQty > 0) {
         const comp = compSnap.data();
-        const returnQty = Number(item.quantity || 1);
         const newQty = comp.quantity + returnQty;
         const critical = newQty <= comp.minQuantity;
 
@@ -653,6 +819,19 @@ export async function returnKitLoan(loanId) {
           },
         });
 
+        const noteParts = [];
+        if (isThirdPartyReturn) {
+          noteParts.push(`Devolvido por ${actorUser.name} (retirado por ${loan.userName})`);
+        } else {
+          noteParts.push(`Devolução via Kit (${loan.userName})`);
+        }
+        if (lostQty > 0) {
+          noteParts.push(`retornados ${returnQty}/${borrowedQty} (${lostQty} baixa/avaria)`);
+        }
+        if (cleanReturnNotes) {
+          noteParts.push(cleanReturnNotes);
+        }
+
         const movementRef = doc(movementsCol);
         movementRecords.push({
           ref: movementRef,
@@ -663,9 +842,9 @@ export async function returnKitLoan(loanId) {
             type: "ENTRADA",
             reason: `Devolução de Kit: ${loan.kitName}`,
             quantity: returnQty,
-            notes: `Devolução via Kit (${loan.userName})`,
-            userId: loan.userId,
-            userName: loan.userName,
+            notes: noteParts.join(" — "),
+            userId: actorUser.uid,
+            userName: actorUser.name,
             occurredAt: serverTimestamp(),
           },
         });
@@ -681,10 +860,16 @@ export async function returnKitLoan(loanId) {
       tx.set(mov.ref, mov.data);
     }
 
-    // 3. Atualizar status do empréstimo do kit para DEVOLVIDO
+    // 3. Atualizar status do empréstimo do kit para DEVOLVIDO com resumo de perdas/avarias
     tx.update(loanRef, {
       status: "DEVOLVIDO",
       returnedAt: serverTimestamp(),
+      returnedByUid: actorUser.uid,
+      returnedByName: actorUser.name,
+      returnedItems,
+      hasLoss: totalLostCount > 0,
+      totalLostCount,
+      returnNotes: cleanReturnNotes,
     });
   });
 }
@@ -709,7 +894,22 @@ export async function getMyActiveKitLoans(userId) {
 
 /* ============================== USUÁRIOS ============================== */
 
-const usersCol = collection(db, "users");
+export async function getUserProfile(userId) {
+  const snap = await getDoc(doc(db, "users", userId));
+  return snap.exists() ? snap.data() : null;
+}
+
+export async function createUserProfile(userId, { name, email, role = "VISITANTE", active = true }) {
+  const profile = {
+    name: String(name || "").trim(),
+    email: String(email || "").trim(),
+    role,
+    active: !!active,
+    createdAt: serverTimestamp(),
+  };
+  await setDoc(doc(db, "users", userId), profile);
+  return profile;
+}
 
 export async function listUsers() {
   const snap = await getDocs(query(usersCol, orderBy("name")));
@@ -747,6 +947,8 @@ export async function adminAuditSummary() {
     activeTools,
     totalMicroLoans,
     activeMicros,
+    totalKitLoans,
+    activeKits,
     totalUsers,
   ] = await Promise.all([
     getCountFromServer(movementsCol),
@@ -754,13 +956,17 @@ export async function adminAuditSummary() {
     getCountFromServer(query(toolsCol, where("status", "==", "EMPRESTADA"))),
     getCountFromServer(microcontrollerLoansCol),
     getCountFromServer(query(microcontrollersCol, where("status", "==", "EMPRESTADA"))),
+    getCountFromServer(kitLoansCol),
+    getCountFromServer(query(kitLoansCol, where("status", "==", "ATIVO"))),
     getCountFromServer(usersCol),
   ]);
 
   const activeToolCount = activeTools.data().count;
   const activeMicroCount = activeMicros.data().count;
+  const activeKitCount = activeKits.data().count;
   const toolCount = totalToolLoans.data().count;
   const microCount = totalMicroLoans.data().count;
+  const kitCount = totalKitLoans.data().count;
 
   return {
     totalMovementsCount: totalMovements.data().count,
@@ -768,25 +974,29 @@ export async function adminAuditSummary() {
     activeToolLoansCount: activeToolCount,
     totalMicroLoansCount: microCount,
     activeMicroLoansCount: activeMicroCount,
-    totalLoansCount: toolCount + microCount,
-    activeLoansCount: activeToolCount + activeMicroCount,
+    totalKitLoansCount: kitCount,
+    activeKitLoansCount: activeKitCount,
+    totalLoansCount: toolCount + microCount + kitCount,
+    activeLoansCount: activeToolCount + activeMicroCount + activeKitCount,
     totalUsersCount: totalUsers.data().count,
   };
 }
 
 /**
- * Carrega a trilha unificada de auditoria (movimentações, empréstimos de ferramentas
- * e empréstimos de microcontroladores) e compila as estatísticas por usuário.
+ * Carrega a trilha unificada de auditoria (movimentações, empréstimos de ferramentas,
+ * microcontroladores e kits de aulas práticas) e compila as estatísticas por usuário.
  */
 export async function loadUnifiedAuditData(limitPerType = 150) {
-  const [movements, toolLoans, microLoans, users, tools, microcontrollers] = await Promise.all([
-    listRecentMovements(limitPerType),
-    listAllToolLoans(limitPerType),
-    listAllMicrocontrollerLoans(limitPerType),
-    listUsers(),
-    listTools(),
-    listMicrocontrollers(),
-  ]);
+  const [movements, toolLoans, microLoans, kitLoans, users, tools, microcontrollers] =
+    await Promise.all([
+      listRecentMovements(limitPerType),
+      listAllToolLoans(limitPerType),
+      listAllMicrocontrollerLoans(limitPerType),
+      listAllKitLoans(limitPerType),
+      listUsers(),
+      listTools(),
+      listMicrocontrollers(),
+    ]);
 
   const toolsMap = new Map(tools.map((t) => [t.id, t]));
   const microsMap = new Map(microcontrollers.map((m) => [m.id, m]));
@@ -796,7 +1006,7 @@ export async function loadUnifiedAuditData(limitPerType = 150) {
 
   // 1. Processar movimentações de estoque
   for (const m of movements) {
-    const occurredDate = m.occurredAt?.toDate ? m.occurredAt.toDate() : (m.occurredAt ? new Date(m.occurredAt) : null);
+    const occurredDate = toDateOrNull(m.occurredAt);
     unifiedList.push({
       id: m.id,
       sourceType: "MOVEMENT",
@@ -825,17 +1035,17 @@ export async function loadUnifiedAuditData(limitPerType = 150) {
 
   // 2. Processar empréstimos de ferramentas
   for (const tl of toolLoans) {
-    const borrowedDate = tl.borrowedAt?.toDate ? tl.borrowedAt.toDate() : (tl.borrowedAt ? new Date(tl.borrowedAt) : null);
-    const expectedReturnDate = tl.expectedReturnAt?.toDate ? tl.expectedReturnAt.toDate() : (tl.expectedReturnAt ? new Date(tl.expectedReturnAt) : null);
-    const returnedDate = tl.returnedAt?.toDate ? tl.returnedAt.toDate() : (tl.returnedAt ? new Date(tl.returnedAt) : null);
+    const borrowedDate = toDateOrNull(tl.borrowedAt);
+    const expectedReturnDate = toDateOrNull(tl.expectedReturnAt);
+    const returnedDate = toDateOrNull(tl.returnedAt);
 
     const correspondingTool = toolsMap.get(tl.toolId);
-    // Um empréstimo é considerado ativo se:
-    // 1. Não tem data de devolução registrada
-    // 2. E a ferramenta correspondente está atualmente marcada como 'EMPRESTADA' com este empréstimo ativo
-    const isActuallyActive = !returnedDate && correspondingTool?.status === "EMPRESTADA" && correspondingTool?.currentLoan?.loanId === tl.id;
+    const isActuallyActive =
+      !returnedDate &&
+      correspondingTool?.status === "EMPRESTADA" &&
+      correspondingTool?.currentLoan?.loanId === tl.id;
     const isReturned = !!returnedDate || !isActuallyActive;
-    const isOverdue = isActuallyActive && expectedReturnDate && expectedReturnDate < now;
+    const isOverdue = !!(isActuallyActive && expectedReturnDate && expectedReturnDate < now);
 
     let statusLabel = "Em aberto";
     let statusBadge = "primary";
@@ -871,7 +1081,8 @@ export async function loadUnifiedAuditData(limitPerType = 150) {
       reason: "Empréstimo",
       notes: tl.notes || "",
       expectedReturnAt: expectedReturnDate,
-      returnedAt: returnedDate || (isReturned ? (expectedReturnDate || borrowedDate) : null),
+      returnedAt: returnedDate || (isReturned ? expectedReturnDate || borrowedDate : null),
+      returnedByName: tl.returnedByName || null,
       isOverdue,
       raw: tl,
     });
@@ -879,17 +1090,17 @@ export async function loadUnifiedAuditData(limitPerType = 150) {
 
   // 3. Processar empréstimos de microcontroladores
   for (const ml of microLoans) {
-    const borrowedDate = ml.borrowedAt?.toDate ? ml.borrowedAt.toDate() : (ml.borrowedAt ? new Date(ml.borrowedAt) : null);
-    const expectedReturnDate = ml.expectedReturnAt?.toDate ? ml.expectedReturnAt.toDate() : (ml.expectedReturnAt ? new Date(ml.expectedReturnAt) : null);
-    const returnedDate = ml.returnedAt?.toDate ? ml.returnedAt.toDate() : (ml.returnedAt ? new Date(ml.returnedAt) : null);
+    const borrowedDate = toDateOrNull(ml.borrowedAt);
+    const expectedReturnDate = toDateOrNull(ml.expectedReturnAt);
+    const returnedDate = toDateOrNull(ml.returnedAt);
 
     const correspondingMicro = microsMap.get(ml.microcontrollerId);
-    // Um empréstimo é considerado ativo se:
-    // 1. Não tem data de devolução registrada
-    // 2. E o microcontrolador correspondente está atualmente marcado como 'EMPRESTADA' com este empréstimo ativo
-    const isActuallyActive = !returnedDate && correspondingMicro?.status === "EMPRESTADA" && correspondingMicro?.currentLoan?.loanId === ml.id;
+    const isActuallyActive =
+      !returnedDate &&
+      correspondingMicro?.status === "EMPRESTADA" &&
+      correspondingMicro?.currentLoan?.loanId === ml.id;
     const isReturned = !!returnedDate || !isActuallyActive;
-    const isOverdue = isActuallyActive && expectedReturnDate && expectedReturnDate < now;
+    const isOverdue = !!(isActuallyActive && expectedReturnDate && expectedReturnDate < now);
 
     let statusLabel = "Em aberto";
     let statusBadge = "primary";
@@ -925,20 +1136,82 @@ export async function loadUnifiedAuditData(limitPerType = 150) {
       reason: "Empréstimo",
       notes: ml.notes || "",
       expectedReturnAt: expectedReturnDate,
-      returnedAt: returnedDate || (isReturned ? (expectedReturnDate || borrowedDate) : null),
+      returnedAt: returnedDate || (isReturned ? expectedReturnDate || borrowedDate : null),
+      returnedByName: ml.returnedByName || null,
       isOverdue,
       raw: ml,
     });
   }
 
-  // Ordenar tudo por data descrescente (mais recente primeiro)
+  // 4. Processar empréstimos de Kits de Aulas Práticas
+  for (const kl of kitLoans) {
+    const borrowedDate = toDateOrNull(kl.borrowedAt);
+    const expectedReturnDate = toDateOrNull(kl.expectedReturnAt);
+    const returnedDate = toDateOrNull(kl.returnedAt);
+
+    const isReturned = kl.status === "DEVOLVIDO" || !!returnedDate;
+    const isActuallyActive = !isReturned;
+    const isOverdue = !!(isActuallyActive && expectedReturnDate && expectedReturnDate < now);
+
+    let statusLabel = "Em aberto";
+    let statusBadge = "primary";
+    let statusKey = "EM_ABERTO";
+
+    if (isReturned) {
+      statusLabel = kl.hasLoss ? `Devolvido (${kl.totalLostCount} baixa)` : "Devolvido";
+      statusBadge = kl.hasLoss ? "warning" : "secondary";
+      statusKey = "DEVOLVIDO";
+    } else if (isOverdue) {
+      statusLabel = "Em atraso";
+      statusBadge = "danger";
+      statusKey = "ATRASADO";
+    }
+
+    const totalUnits = Array.isArray(kl.items)
+      ? kl.items.reduce((acc, i) => acc + Number(i.quantity || 1), 0)
+      : 1;
+
+    const combinedNotes = [kl.notes, kl.returnNotes ? `Devolução: ${kl.returnNotes}` : ""]
+      .filter(Boolean)
+      .join(" | ");
+
+    unifiedList.push({
+      id: kl.id,
+      sourceType: "KIT_LOAN",
+      sourceLabel: "Kit de Aula Prática",
+      icon: "bi-box-seam-fill",
+      badgeClass: "primary",
+      itemTitle: kl.kitName || "Kit de Aula",
+      itemSubtitle: kl.targetClass ? `Turma/Aula: ${kl.targetClass}` : `${totalUnits} componente(s)`,
+      userId: kl.userId,
+      userName: kl.userName || "Usuário não identificado",
+      eventDate: borrowedDate,
+      actionLabel: isReturned ? "Devolução de Kit" : "Kit em posse",
+      actionType: "EMPRESTIMO",
+      status: statusKey,
+      statusLabel,
+      statusBadge,
+      quantity: totalUnits,
+      reason: "Kit de Aula Prática",
+      notes: combinedNotes,
+      expectedReturnAt: expectedReturnDate,
+      returnedAt: returnedDate,
+      returnedByName: kl.returnedByName || null,
+      hasLoss: !!kl.hasLoss,
+      totalLostCount: kl.totalLostCount || 0,
+      isOverdue,
+      raw: kl,
+    });
+  }
+
+  // Ordenar tudo por data decrescente (mais recente primeiro)
   unifiedList.sort((a, b) => {
     const timeA = a.eventDate ? a.eventDate.getTime() : 0;
     const timeB = b.eventDate ? b.eventDate.getTime() : 0;
     return timeB - timeA;
   });
 
-  // 4. Compilar estatísticas consolidadas por usuário (Hub)
+  // 5. Compilar estatísticas consolidadas por usuário (Hub)
   const userMap = new Map();
 
   for (const u of users) {
@@ -950,6 +1223,7 @@ export async function loadUnifiedAuditData(limitPerType = 150) {
       active: u.active !== false,
       toolLoansCount: 0,
       microLoansCount: 0,
+      kitLoansCount: 0,
       totalLoansCount: 0,
       activeLoansCount: 0,
       returnedLoansCount: 0,
@@ -972,6 +1246,7 @@ export async function loadUnifiedAuditData(limitPerType = 150) {
         active: true,
         toolLoansCount: 0,
         microLoansCount: 0,
+        kitLoansCount: 0,
         totalLoansCount: 0,
         activeLoansCount: 0,
         returnedLoansCount: 0,
@@ -988,21 +1263,15 @@ export async function loadUnifiedAuditData(limitPerType = 150) {
 
     if (item.sourceType === "MOVEMENT") {
       userStat.movementsCount += 1;
-    } else if (item.sourceType === "TOOL_LOAN") {
-      userStat.toolLoansCount += 1;
+    } else {
+      if (item.sourceType === "TOOL_LOAN") userStat.toolLoansCount += 1;
+      if (item.sourceType === "MICRO_LOAN") userStat.microLoansCount += 1;
+      if (item.sourceType === "KIT_LOAN") userStat.kitLoansCount += 1;
+
       userStat.totalLoansCount += 1;
-      if (item.status === "DEVOLVIDO") userStat.returnedLoansCount += 1;
-      else if (item.status === "ATRASADO") {
-        userStat.activeLoansCount += 1;
-        userStat.overdueLoansCount += 1;
-      } else {
-        userStat.activeLoansCount += 1;
-      }
-    } else if (item.sourceType === "MICRO_LOAN") {
-      userStat.microLoansCount += 1;
-      userStat.totalLoansCount += 1;
-      if (item.status === "DEVOLVIDO") userStat.returnedLoansCount += 1;
-      else if (item.status === "ATRASADO") {
+      if (item.status === "DEVOLVIDO") {
+        userStat.returnedLoansCount += 1;
+      } else if (item.status === "ATRASADO") {
         userStat.activeLoansCount += 1;
         userStat.overdueLoansCount += 1;
       } else {
@@ -1012,7 +1281,6 @@ export async function loadUnifiedAuditData(limitPerType = 150) {
   }
 
   const userStatsList = Array.from(userMap.values());
-  // Ordenar usuários por quem tem mais reservas/atividades
   userStatsList.sort((a, b) => {
     if (b.totalLoansCount !== a.totalLoansCount) return b.totalLoansCount - a.totalLoansCount;
     if (b.movementsCount !== a.movementsCount) return b.movementsCount - a.movementsCount;
@@ -1028,7 +1296,8 @@ export async function loadUnifiedAuditData(limitPerType = 150) {
 
 /* ============================== DASHBOARD ============================== */
 
-export async function dashboardSummary() {
+export async function dashboardSummary(userRole = "VISITANTE") {
+  const isVisitor = userRole === "VISITANTE";
   const [
     criticalCount,
     outOfStockCount,
@@ -1046,7 +1315,9 @@ export async function dashboardSummary() {
     getCountFromServer(query(toolsCol, where("status", "==", "EMPRESTADA"))),
     getCountFromServer(microcontrollersCol),
     getCountFromServer(query(microcontrollersCol, where("status", "==", "EMPRESTADA"))),
-    getCountFromServer(query(movementsCol, where("occurredAt", ">=", sevenDaysAgoTimestamp()))),
+    isVisitor
+      ? Promise.resolve(null)
+      : getCountFromServer(query(movementsCol, where("occurredAt", ">=", sevenDaysAgoTimestamp()))),
   ]);
 
   return {
@@ -1057,7 +1328,7 @@ export async function dashboardSummary() {
     toolsBorrowedCount: borrowedTools.data().count,
     microcontrollersTotalCount: totalMicrocontrollers.data().count,
     microcontrollersBorrowedCount: borrowedMicrocontrollers.data().count,
-    movementsLast7Days: movements7d.data().count,
+    movementsLast7Days: movements7d ? movements7d.data().count : null,
   };
 }
 
@@ -1067,11 +1338,11 @@ export async function listCriticalComponents(max = 8) {
 }
 
 /**
- * Retorna todos os empréstimos ativos (ferramentas e microcontroladores)
+ * Retorna todos os empréstimos ativos (kits, ferramentas e microcontroladores)
  * atualmente sob responsabilidade de um determinado usuário.
  */
-export async function getMyActiveLoans(userId) {
-  if (!userId) return [];
+export async function getMyActiveLoans(userId, userRole = "ALUNO") {
+  if (!userId || userRole === "VISITANTE") return [];
   const [tools, microcontrollers, kitLoans] = await Promise.all([
     listTools({ status: "EMPRESTADA" }),
     listMicrocontrollers({ status: "EMPRESTADA" }),
@@ -1082,9 +1353,7 @@ export async function getMyActiveLoans(userId) {
   const myItems = [];
 
   for (const k of kitLoans) {
-    const expDate = k.expectedReturnAt?.toDate
-      ? k.expectedReturnAt.toDate()
-      : (k.expectedReturnAt ? new Date(k.expectedReturnAt) : null);
+    const expDate = toDateOrNull(k.expectedReturnAt);
     const isOverdue = !!(expDate && expDate < now);
     const componentCount = k.items ? k.items.reduce((acc, i) => acc + Number(i.quantity || 1), 0) : 0;
     myItems.push({
@@ -1103,9 +1372,7 @@ export async function getMyActiveLoans(userId) {
 
   for (const t of tools) {
     if (t.currentLoan && t.currentLoan.userId === userId) {
-      const expDate = t.currentLoan.expectedReturnAt?.toDate
-        ? t.currentLoan.expectedReturnAt.toDate()
-        : (t.currentLoan.expectedReturnAt ? new Date(t.currentLoan.expectedReturnAt) : null);
+      const expDate = toDateOrNull(t.currentLoan.expectedReturnAt);
       const isOverdue = !!(expDate && expDate < now);
       myItems.push({
         id: t.id,
@@ -1124,9 +1391,7 @@ export async function getMyActiveLoans(userId) {
 
   for (const m of microcontrollers) {
     if (m.currentLoan && m.currentLoan.userId === userId) {
-      const expDate = m.currentLoan.expectedReturnAt?.toDate
-        ? m.currentLoan.expectedReturnAt.toDate()
-        : (m.currentLoan.expectedReturnAt ? new Date(m.currentLoan.expectedReturnAt) : null);
+      const expDate = toDateOrNull(m.currentLoan.expectedReturnAt);
       const isOverdue = !!(expDate && expDate < now);
       myItems.push({
         id: m.id,
@@ -1147,13 +1412,16 @@ export async function getMyActiveLoans(userId) {
 }
 
 /**
- * Retorna todos os empréstimos atualmente ativos no laboratório,
- * identificando quantos e quais estão em atraso.
+ * Retorna todos os empréstimos atualmente ativos no laboratório (ferramentas,
+ * microcontroladores e kits de aula), identificando quantos e quais estão em atraso.
+ * Para VISITANTE, oculta nomes de terceiros e não consulta `kitLoans`.
  */
-export async function listActiveAndOverdueLoans() {
-  const [tools, microcontrollers] = await Promise.all([
+export async function listActiveAndOverdueLoans(userRole = "ALUNO") {
+  const isVisitor = userRole === "VISITANTE";
+  const [tools, microcontrollers, activeKitLoans] = await Promise.all([
     listTools({ status: "EMPRESTADA" }),
     listMicrocontrollers({ status: "EMPRESTADA" }),
+    isVisitor ? Promise.resolve([]) : listActiveKitLoans(),
   ]);
 
   const now = new Date();
@@ -1161,9 +1429,7 @@ export async function listActiveAndOverdueLoans() {
 
   for (const t of tools) {
     if (t.currentLoan) {
-      const expDate = t.currentLoan.expectedReturnAt?.toDate
-        ? t.currentLoan.expectedReturnAt.toDate()
-        : (t.currentLoan.expectedReturnAt ? new Date(t.currentLoan.expectedReturnAt) : null);
+      const expDate = toDateOrNull(t.currentLoan.expectedReturnAt);
       const isOverdue = !!(expDate && expDate < now);
       activeList.push({
         itemId: t.id,
@@ -1172,8 +1438,8 @@ export async function listActiveAndOverdueLoans() {
         itemTypeName: "Ferramenta",
         name: t.name,
         icon: "bi-tools",
-        userId: t.currentLoan.userId,
-        userName: t.currentLoan.userName,
+        userId: isVisitor ? null : t.currentLoan.userId,
+        userName: isVisitor ? "Em uso no laboratório" : t.currentLoan.userName,
         borrowedAt: t.currentLoan.borrowedAt,
         expectedReturnAt: expDate,
         isOverdue,
@@ -1183,9 +1449,7 @@ export async function listActiveAndOverdueLoans() {
 
   for (const m of microcontrollers) {
     if (m.currentLoan) {
-      const expDate = m.currentLoan.expectedReturnAt?.toDate
-        ? m.currentLoan.expectedReturnAt.toDate()
-        : (m.currentLoan.expectedReturnAt ? new Date(m.currentLoan.expectedReturnAt) : null);
+      const expDate = toDateOrNull(m.currentLoan.expectedReturnAt);
       const isOverdue = !!(expDate && expDate < now);
       activeList.push({
         itemId: m.id,
@@ -1194,8 +1458,8 @@ export async function listActiveAndOverdueLoans() {
         itemTypeName: "Microcontrolador",
         name: m.name,
         icon: "bi-motherboard",
-        userId: m.currentLoan.userId,
-        userName: m.currentLoan.userName,
+        userId: isVisitor ? null : m.currentLoan.userId,
+        userName: isVisitor ? "Em uso no laboratório" : m.currentLoan.userName,
         borrowedAt: m.currentLoan.borrowedAt,
         expectedReturnAt: expDate,
         isOverdue,
@@ -1203,16 +1467,42 @@ export async function listActiveAndOverdueLoans() {
     }
   }
 
-  // Ordenar atrasados primeiro, depois por data mais antiga
+  for (const k of activeKitLoans) {
+    const expDate = toDateOrNull(k.expectedReturnAt);
+    const isOverdue = !!(expDate && expDate < now);
+    activeList.push({
+      itemId: k.kitId,
+      loanId: k.id,
+      itemType: "KIT",
+      itemTypeName: "Kit de Aula",
+      name: k.kitName,
+      icon: "bi-box-seam-fill",
+      userId: k.userId,
+      userName: k.userName,
+      borrowedAt: k.borrowedAt,
+      expectedReturnAt: expDate,
+      isOverdue,
+    });
+  }
+
+  // Ordenar atrasados primeiro, depois por data prevista mais antiga
   activeList.sort((a, b) => {
     if (a.isOverdue && !b.isOverdue) return -1;
     if (!a.isOverdue && b.isOverdue) return 1;
-    const timeA = a.expectedReturnAt ? a.expectedReturnAt.getTime() : 0;
-    const timeB = b.expectedReturnAt ? b.expectedReturnAt.getTime() : 0;
+    const timeA = a.expectedReturnAt ? a.expectedReturnAt.getTime() : Number.MAX_SAFE_INTEGER;
+    const timeB = b.expectedReturnAt ? b.expectedReturnAt.getTime() : Number.MAX_SAFE_INTEGER;
     return timeA - timeB;
   });
 
   return activeList;
+}
+
+function toDateOrNull(value) {
+  if (!value) return null;
+  if (typeof value.toDate === "function") return value.toDate();
+  if (value instanceof Date) return value;
+  const parsed = new Date(value);
+  return isNaN(parsed.getTime()) ? null : parsed;
 }
 
 function sevenDaysAgoTimestamp() {
@@ -1241,5 +1531,3 @@ function normalize(text) {
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "");
 }
-
-

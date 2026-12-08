@@ -10,25 +10,49 @@
   <link href="css/styles.css" rel="stylesheet">
 </head>
 <body>
-  <div class="lt-auth-page">
+  <div class="lt-auth-page p-3">
     <div class="lt-card lt-auth-card p-4">
-      <h1 class="h5 mb-1">LabTrack</h1>
-      <p class="text-body-secondary small mb-4">Gestão de componentes e ferramentas do laboratório</p>
+      <div class="d-flex align-items-center gap-2 mb-1">
+        <i class="bi bi-cpu-fill text-primary fs-4"></i>
+        <h1 class="h5 mb-0 fw-bold">LabTrack</h1>
+      </div>
+      <p class="text-body-secondary small mb-4">Gestão de componentes, kits e equipamentos do laboratório</p>
 
       <form id="login-form">
         <div class="mb-3">
           <label class="form-label small text-body-secondary">Email</label>
           <input type="email" id="email" class="form-control" placeholder="voce@instituicao.edu.br" required autofocus>
         </div>
-        <div class="mb-3">
-          <label class="form-label small text-body-secondary">Senha</label>
+        <div class="mb-2">
+          <div class="d-flex justify-content-between align-items-center">
+            <label class="form-label small text-body-secondary mb-1">Senha</label>
+            <button type="button" id="forgot-password-toggle" class="btn btn-link btn-sm p-0 text-decoration-none" style="font-size: 0.78rem;">
+              Esqueci minha senha
+            </button>
+          </div>
           <input type="password" id="password" class="form-control" placeholder="••••••••" required>
         </div>
 
-        <div id="login-error" class="alert alert-danger py-2 small d-none"></div>
+        <div id="login-error" class="alert alert-danger py-2 small mt-3 d-none"></div>
+        <div id="login-success" class="alert alert-success py-2 small mt-3 d-none"></div>
 
-        <button type="submit" id="login-btn" class="btn btn-primary w-100 mb-3">Entrar</button>
+        <button type="submit" id="login-btn" class="btn btn-primary w-100 mt-3 mb-3">Entrar</button>
       </form>
+
+      <!-- Bloco expansível: recuperação de senha -->
+      <div id="reset-password-panel" class="border-top pt-3 mb-3 d-none">
+        <p class="small fw-semibold mb-1">Redefinir senha</p>
+        <p class="small text-body-secondary mb-2">
+          Informe seu e-mail cadastrado para receber o link de redefinição de senha.
+        </p>
+        <form id="reset-password-form" class="d-flex flex-column gap-2">
+          <input type="email" id="reset-email" class="form-control form-control-sm" placeholder="voce@instituicao.edu.br" required>
+          <div class="d-flex gap-2 justify-content-end">
+            <button type="button" id="cancel-reset-btn" class="btn btn-sm btn-outline-secondary">Cancelar</button>
+            <button type="submit" id="send-reset-btn" class="btn btn-sm btn-primary">Enviar link</button>
+          </div>
+        </form>
+      </div>
 
       <p class="small text-center text-body-secondary mb-0">
         Ainda não tem conta? <a href="register.html">Cadastre-se</a>
@@ -37,27 +61,101 @@
   </div>
 
   <script type="module">
-    import { signInWithEmailAndPassword } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+    import {
+      signInWithEmailAndPassword,
+      sendPasswordResetEmail,
+    } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
     import { auth } from "./js/firebase-config.js";
 
     const form = document.getElementById("login-form");
     const errorBox = document.getElementById("login-error");
+    const successBox = document.getElementById("login-success");
     const loginBtn = document.getElementById("login-btn");
+    const emailInput = document.getElementById("email");
+
+    const forgotToggleBtn = document.getElementById("forgot-password-toggle");
+    const resetPanel = document.getElementById("reset-password-panel");
+    const resetForm = document.getElementById("reset-password-form");
+    const resetEmailInput = document.getElementById("reset-email");
+    const cancelResetBtn = document.getElementById("cancel-reset-btn");
+    const sendResetBtn = document.getElementById("send-reset-btn");
+
+    // Exibir eventual mensagem vinda de redirecionamento de conta desativada
+    const flashError = sessionStorage.getItem("labtrack_flash_error");
+    if (flashError) {
+      sessionStorage.removeItem("labtrack_flash_error");
+      errorBox.textContent = flashError;
+      errorBox.classList.remove("d-none");
+    }
+
+    forgotToggleBtn.addEventListener("click", () => {
+      errorBox.classList.add("d-none");
+      successBox.classList.add("d-none");
+      resetPanel.classList.toggle("d-none");
+      if (!resetPanel.classList.contains("d-none")) {
+        resetEmailInput.value = emailInput.value.trim();
+        resetEmailInput.focus();
+      }
+    });
+
+    cancelResetBtn.addEventListener("click", () => {
+      resetPanel.classList.add("d-none");
+    });
+
+    resetForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      errorBox.classList.add("d-none");
+      successBox.classList.add("d-none");
+
+      const targetEmail = resetEmailInput.value.trim();
+      if (!targetEmail) return;
+
+      sendResetBtn.disabled = true;
+      sendResetBtn.textContent = "Enviando...";
+
+      try {
+        await sendPasswordResetEmail(auth, targetEmail);
+        successBox.textContent =
+          "Se houver uma conta associada a este e-mail, você receberá as instruções para redefinir sua senha em instantes.";
+        successBox.classList.remove("d-none");
+        resetPanel.classList.add("d-none");
+      } catch (err) {
+        if (err.code === "auth/invalid-email") {
+          errorBox.textContent = "Informe um endereço de e-mail válido.";
+        } else {
+          // Mensagem genérica por segurança contra enumeração de contas
+          successBox.textContent =
+            "Se houver uma conta associada a este e-mail, você receberá as instruções para redefinir sua senha em instantes.";
+          successBox.classList.remove("d-none");
+          resetPanel.classList.add("d-none");
+        }
+        if (err.code === "auth/invalid-email") {
+          errorBox.classList.remove("d-none");
+        }
+      } finally {
+        sendResetBtn.disabled = false;
+        sendResetBtn.textContent = "Enviar link";
+      }
+    });
 
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
       errorBox.classList.add("d-none");
+      successBox.classList.add("d-none");
       loginBtn.disabled = true;
       loginBtn.textContent = "Entrando...";
 
-      const email = document.getElementById("email").value.trim();
+      const email = emailInput.value.trim();
       const password = document.getElementById("password").value;
 
       try {
         await signInWithEmailAndPassword(auth, email, password);
         window.location.href = "index.html";
       } catch (err) {
-        errorBox.textContent = "Email ou senha inválidos.";
+        errorBox.textContent =
+          err.code === "auth/too-many-requests"
+            ? "Muitas tentativas consecutivas. Aguarde alguns minutos ou redefina sua senha."
+            : "Email ou senha inválidos.";
         errorBox.classList.remove("d-none");
         loginBtn.disabled = false;
         loginBtn.textContent = "Entrar";

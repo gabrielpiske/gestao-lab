@@ -1,11 +1,10 @@
 // js/admin-users.js
 import { requireAuth } from "./auth-guard.js";
 import { renderLayout } from "./nav.js";
-import { listUsers, updateUser } from "./data.js";
+import { listUsers, updateUser, createUserProfile } from "./data.js";
 import { escapeHtml, showSuccess, showError } from "./utils.js";
 import { createUserWithEmailAndPassword, signOut } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-import { doc, setDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
-import { secondaryAuth, db } from "./firebase-config.js";
+import { secondaryAuth } from "./firebase-config.js";
 
 const user = await requireAuth({ requireAdmin: true });
 renderLayout(user, "admin-users");
@@ -97,12 +96,11 @@ async function onCreateUser(e) {
   try {
     const credential = await createUserWithEmailAndPassword(secondaryAuth, email, password);
 
-    await setDoc(doc(db, "users", credential.user.uid), {
+    await createUserProfile(credential.user.uid, {
       name,
       email,
       role,
       active: true,
-      createdAt: serverTimestamp(),
     });
 
     await signOut(secondaryAuth);

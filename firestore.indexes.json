@@ -49,6 +49,15 @@
       ]
     },
     {
+      "collectionGroup": "microcontrollers",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "family", "order": "ASCENDING" },
+        { "fieldPath": "status", "order": "ASCENDING" },
+        { "fieldPath": "name", "order": "ASCENDING" }
+      ]
+    },
+    {
       "collectionGroup": "microcontrollerLoans",
       "queryScope": "COLLECTION",
       "fields": [

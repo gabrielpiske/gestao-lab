@@ -39,10 +39,10 @@ O **LabTrack** foi desenvolvido para resolver esses problemas por meio de uma ar
 
 ## ✨ Funcionalidades
 
-### 📦 Kits de Aulas Práticas (1-Clique)
+### 📦 Kits de Aulas Práticas (1-Clique e Controle de Avarias)
 - **Criação de Kits por Docentes:** Professores organizam kits customizados para suas aulas práticas (ex.: *"Aula 03 - Amplificadores Operacionais"*, *"Aula 01 - Arduino & Sensores"*), definindo os componentes e quantidades necessárias.
 - **Retirada Expressa em 1-Clique:** Com apenas um clique, o aluno ou docente retira o kit. Uma transação atômica valida a disponibilidade, reduz os saldos no estoque e gera registros automáticos de saída para auditoria.
-- **Devolução Expressa em 1-Clique:** Ao fim da aula, a devolução repõe imediatamente todos os componentes no estoque e marca o kit como devolvido, impedindo devoluções repetidas ou esquecidas.
+- **Devolução 1-Clique ou com Baixa/Avaria:** Ao fim da aula, a devolução expressa repõe 100% dos componentes ou permite informar unidades queimadas/consumidas durante a prática, mantendo o saldo físico real e registrando a perda na auditoria. Docentes e administradores também podem registrar a devolução de kits esquecidos por alunos.
 
 ### 🔬 Inventário Inteligente de Componentes
 - Cadastro dinâmico de componentes com suporte a atributos configuráveis (ex.: resistência, tolerância, encapsulamento, fabricante).
@@ -50,10 +50,10 @@ O **LabTrack** foi desenvolvido para resolver esses problemas por meio de uma ar
 - Filtros rápidos por tipo, disponibilidade (em estoque, crítico, esgotado) e pesquisa textual por código interno, fabricante ou localização física.
 
 ### 🛠️ Gestão de Ferramentas & Microcontroladores
-- Controle individual de instrumentos (osciloscópios, multímetros, fontes) e placas (Arduino, ESP32, Raspberry Pi Pico).
-- Estados operacionais: `DISPONIVEL`, `EMPRESTADA`, `MANUTENCAO` e `INDISPONIVEL`.
+- Controle individual de instrumentos (osciloscópios, multímetros, fontes) e placas (Arduino, ESP32, Raspberry Pi Pico) com edição completa e histórico individual por equipamento.
+- Estados operacionais gerenciáveis na interface: `DISPONIVEL`, `EMPRESTADA`, `MANUTENCAO` e `INDISPONIVEL`.
 - Empréstimo com definição de responsável e data prevista de devolução.
-- **Bloqueio de Devolução por Terceiros:** Apenas o próprio responsável ou um administrador pode registrar o retorno do item.
+- **Devolução Controlada:** Apenas o próprio responsável, um docente ou um administrador pode registrar o retorno do item.
 
 ### 📊 Painel de Histórico, Auditoria & KPIs
 - Histórico unificado consolidando movimentações de estoque, empréstimos de ferramentas, placas e kits.
@@ -163,15 +163,14 @@ O acesso é controlado tanto na interface (`auth-guard.js`) quanto verificado de
 
 | Funcionalidade | `ADMIN` | `DOCENTE` | `ALUNO` | `VISITANTE` |
 |---|:---:|:---:|:---:|:---:|
-| Visualizar catálogo de itens e estoque | ✅ | ✅ | ✅ | ✅ |
-| Consultar disponibilidade de kits | ✅ | ✅ | ✅ | ✅ |
-| Retirar e Devolver Kits de Aula (1-clique) | ✅ | ✅ | ✅ | ❌ |
-| Empréstimo e devolução de ferramentas/placas | ✅ | ✅ | ✅ *(próprios)* | ❌ |
-| Movimentações manuais avulsas de estoque | ✅ | ✅ | ✅ | ❌ |
-| Criar e editar Kits de Aulas Práticas | ✅ | ✅ | ❌ | ❌ |
-| Cadastrar novos componentes, ferramentas e placas | ✅ | ✅ | ❌ | ❌ |
+| Visualizar catálogo de componentes, kits, placas e ferramentas | ✅ | ✅ | ✅ | ✅ *(modo leitura)* |
+| Consultar histórico de movimentações e empréstimos | ✅ | ✅ | ✅ | ❌ *(privacidade/LGPD)* |
+| Retirar Kits de Aula (1-clique), ferramentas e placas | ✅ | ✅ | ✅ | ❌ |
+| Devolver empréstimos e Kits (1-clique ou com baixa/avaria) | ✅ *(todos)* | ✅ *(todos)* | ✅ *(próprios)* | ❌ |
+| Movimentações manuais avulsas de estoque (`ENTRADA`/`SAIDA`) | ✅ | ✅ | ✅ | ❌ |
+| Criar, editar, mudar status (`MANUTENCAO`/`INDISPONIVEL`) e excluir acervo/Kits | ✅ | ✅ | ❌ | ❌ |
 | Gestão de tipos de componentes e atributos | ✅ | ❌ | ❌ | ❌ |
-| Hub de auditoria, KPIs e gerenciamento de usuários | ✅ | ❌ | ❌ | ❌ |
+| Hub de auditoria global, KPIs e gerenciamento de usuários | ✅ | ❌ | ❌ | ❌ |
 
 ---
 
@@ -240,10 +239,20 @@ npx vercel dev
 ```
 Acesse `http://localhost:3000`.
 
-**Opção B — Com os Emuladores do Firebase:**
-Se preferir rodar com o Firestore Emulator local, habilite `window.USE_FIREBASE_EMULATOR = true` em `js/firebase-config.js` e execute:
+**Opção B — Com os Emuladores do Firebase (sem precisar da Vercel):**
+Inicie os emuladores de Auth e Firestore, ative a flag `USE_FIREBASE_EMULATOR` no navegador (`localStorage.setItem("USE_FIREBASE_EMULATOR", "true")`) e sirva a pasta estática:
 ```bash
+npx firebase-tools emulators:start --only auth,firestore --project demo-labtrack
 npx serve .
+```
+
+### 4. Verificação Automatizada (Sintaxe e Security Rules)
+A pasta isolada `tests/` valida os módulos ES6 e testa todas as regras do Firestore contra o emulador local sem adicionar etapa de build à aplicação:
+```bash
+cd tests
+npm install
+npm run check
+npm test
 ```
 
 ---

@@ -1,11 +1,18 @@
 // js/dashboard.js
 import { requireAuth } from "./auth-guard.js";
 import { renderLayout } from "./nav.js";
-import { dashboardSummary, listCriticalComponents, listRecentMovements, listActiveAndOverdueLoans } from "./data.js";
+import {
+  dashboardSummary,
+  listCriticalComponents,
+  listRecentMovements,
+  listActiveAndOverdueLoans,
+} from "./data.js";
 import { escapeHtml, timeAgo, formatDate, STOCK_MOVEMENT_REASONS } from "./utils.js";
 
 const user = await requireAuth();
 renderLayout(user, "dashboard");
+
+const isVisitor = user.role === "VISITANTE";
 
 loadSummary();
 loadActiveLoans();
@@ -14,7 +21,7 @@ loadRecentMovements();
 
 async function loadSummary() {
   try {
-    const summary = await dashboardSummary();
+    const summary = await dashboardSummary(user.role);
     document.getElementById("stat-critical").textContent = summary.componentsCriticalCount;
     if (document.getElementById("stat-micro-borrowed")) {
       document.getElementById("stat-micro-borrowed").textContent =
@@ -23,7 +30,8 @@ async function loadSummary() {
     document.getElementById("stat-tools-borrowed").textContent =
       `${summary.toolsBorrowedCount} de ${summary.toolsTotalCount}`;
     document.getElementById("stat-components-total").textContent = summary.componentsTotalCount;
-    document.getElementById("stat-movements-7d").textContent = summary.movementsLast7Days;
+    document.getElementById("stat-movements-7d").textContent =
+      summary.movementsLast7Days === null ? "—" : summary.movementsLast7Days;
   } catch (err) {
     console.error(err);
   }
@@ -37,18 +45,28 @@ async function loadActiveLoans() {
   const overdueAlertLink = document.getElementById("overdue-alert-link");
 
   try {
-    const items = await listActiveAndOverdueLoans();
+    const items = await listActiveAndOverdueLoans(user.role);
     const overdueItems = items.filter((i) => i.isOverdue);
 
-    // 1. Alerta de atraso no topo
-    if (overdueItems.length > 0) {
+    // 1. Alerta de atraso no topo (apenas para perfis operacionais)
+    if (!isVisitor && overdueItems.length > 0) {
       overdueAlertContainer.classList.remove("d-none");
-      overdueAlertTitle.textContent = `Atenção: ${overdueItems.length} item(ns) com devolução em atraso!`;
-      const namesList = overdueItems.slice(0, 3).map((i) => `${i.name} (com ${i.userName})`).join(", ");
+      overdueAlertTitle.textContent = `Atenção: ${overdueItems.length} empréstimo(s) com devolução em atraso!`;
+      const namesList = overdueItems
+        .slice(0, 3)
+        .map((i) => `${i.name} (com ${i.userName})`)
+        .join(", ");
       overdueAlertDesc.textContent = `Itens vencidos: ${namesList}${overdueItems.length > 3 ? ` e mais ${overdueItems.length - 3}...` : ""}.`;
+
       if (user.role === "ADMIN") {
         overdueAlertLink.href = "admin-history.html";
         overdueAlertLink.innerHTML = `Ver na Auditoria <i class="bi bi-arrow-right ms-1"></i>`;
+      } else if (overdueItems[0].itemType === "KIT") {
+        overdueAlertLink.href = "kits.html";
+        overdueAlertLink.innerHTML = `Ver Kits de Aula <i class="bi bi-arrow-right ms-1"></i>`;
+      } else if (overdueItems[0].itemType === "MICROCONTROLLER") {
+        overdueAlertLink.href = "microcontrollers.html";
+        overdueAlertLink.innerHTML = `Ver Microcontroladores <i class="bi bi-arrow-right ms-1"></i>`;
       } else {
         overdueAlertLink.href = "tools.html";
         overdueAlertLink.innerHTML = `Ver Equipamentos <i class="bi bi-arrow-right ms-1"></i>`;
@@ -59,7 +77,7 @@ async function loadActiveLoans() {
 
     // 2. Card de Empréstimos em Aberto
     if (items.length === 0) {
-      container.innerHTML = `<p class="text-body-secondary small mb-0">Nenhum equipamento emprestado no momento.</p>`;
+      container.innerHTML = `<p class="text-body-secondary small mb-0">Nenhum equipamento ou kit emprestado no momento.</p>`;
       return;
     }
 
@@ -74,12 +92,12 @@ async function loadActiveLoans() {
               <span class="fw-medium">${escapeHtml(i.name)}</span>
             </div>
             <div class="text-body-secondary" style="font-size: 0.75rem;">
-              Com ${escapeHtml(i.userName)}
+              ${isVisitor ? "Em uso no laboratório" : `Com ${escapeHtml(i.userName)}`}
             </div>
           </div>
           <div class="text-end">
             ${
-              i.isOverdue
+              i.isOverdue && !isVisitor
                 ? `<span class="badge text-bg-danger" style="font-size: 0.7rem;">Atrasado (${formatDate(i.expectedReturnAt)})</span>`
                 : `<span class="badge text-bg-secondary" style="font-size: 0.7rem;">Previsto: ${formatDate(i.expectedReturnAt)}</span>`
             }
@@ -117,6 +135,11 @@ async function loadCritical() {
 
 async function loadRecentMovements() {
   const container = document.getElementById("recent-movements-list");
+  if (isVisitor) {
+    container.innerHTML = `<p class="text-body-secondary small mb-0">Histórico disponível apenas para membros autorizados do laboratório.</p>`;
+    return;
+  }
+
   try {
     const reasonLabels = Object.fromEntries(STOCK_MOVEMENT_REASONS.map((r) => [r.value, r.label]));
     const items = await listRecentMovements(8);
@@ -140,4 +163,3 @@ async function loadRecentMovements() {
     container.innerHTML = `<p class="text-danger small mb-0">Não foi possível carregar as movimentações.</p>`;
   }
 }
-

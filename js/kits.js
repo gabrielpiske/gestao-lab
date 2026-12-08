@@ -3,7 +3,7 @@ import { requireAuth } from "./auth-guard.js";
 import { renderLayout } from "./nav.js";
 import {
   listKits,
-  getKit,
+  getKitLoan,
   createKit,
   updateKit,
   deleteKit,
@@ -26,11 +26,14 @@ import {
 const user = await requireAuth();
 renderLayout(user, "kits");
 
-const isStaff = ["ADMIN", "DOCENTE"].includes(user.role);
+const isFaculty = ["ADMIN", "DOCENTE"].includes(user.role);
+const canOperate = ["ADMIN", "DOCENTE", "ALUNO"].includes(user.role);
 
 // Elementos da UI
 const newKitBtn = document.getElementById("new-kit-btn");
 const tabManageLi = document.getElementById("tab-manage-li");
+const tabMyKitsLi = document.getElementById("tab-my-kits-li");
+const tabHistoryLi = document.getElementById("tab-history-li");
 const catalogSearch = document.getElementById("catalog-search");
 const kitsCatalogGrid = document.getElementById("kits-catalog-grid");
 const myKitsList = document.getElementById("my-kits-list");
@@ -67,11 +70,23 @@ const borrowKitNotes = document.getElementById("borrow-kit-notes");
 const borrowKitError = document.getElementById("borrow-kit-error");
 const confirmBorrowBtn = document.getElementById("confirm-borrow-btn");
 
+// Form do Modal Devolver Kit com Baixa / Avaria
+const lossModalEl = document.getElementById("return-kit-loss-modal");
+const lossForm = document.getElementById("return-kit-loss-form");
+const lossLoanIdInput = document.getElementById("loss-loan-id");
+const lossKitNameEl = document.getElementById("loss-kit-name");
+const lossKitBorrowerEl = document.getElementById("loss-kit-borrower");
+const lossSummaryBadge = document.getElementById("loss-summary-badge");
+const lossItemsTbody = document.getElementById("loss-items-tbody");
+const lossReturnNotesInput = document.getElementById("loss-return-notes");
+const lossReturnError = document.getElementById("loss-return-error");
+const confirmLossReturnBtn = document.getElementById("confirm-loss-return-btn");
+
 // Estado local
 let allKits = [];
 let allComponents = [];
-let draftKitItems = []; // [{ componentId, componentTypeName, internalCode, quantity }]
-let selectedKitForBorrow = null;
+let draftKitItems = [];
+let activeLossLoan = null;
 
 function getKitModal() {
   if (kitModalEl && window.bootstrap?.Modal) {
@@ -87,11 +102,32 @@ function getBorrowKitModal() {
   return null;
 }
 
-// Exibir controles de docente se for STAFF
-if (isStaff) {
+function getLossModal() {
+  if (lossModalEl && window.bootstrap?.Modal) {
+    return bootstrap.Modal.getOrCreateInstance(lossModalEl);
+  }
+  return null;
+}
+
+// Exibir controles de docente/admin
+if (isFaculty) {
   newKitBtn?.classList.remove("d-none");
   tabManageLi?.classList.remove("d-none");
 }
+
+// Ocultar abas operacionais/históricos sensíveis para VISITANTE
+if (!canOperate) {
+  tabMyKitsLi?.classList.add("d-none");
+  tabHistoryLi?.classList.add("d-none");
+}
+
+// Resetar form ao clicar em "Criar Novo Kit"
+newKitBtn?.addEventListener("click", resetKitForm);
+document.querySelectorAll('[data-bs-target="#kit-modal"]').forEach((btn) => {
+  btn.addEventListener("click", () => {
+    if (!btn.classList.contains("edit-kit-btn")) resetKitForm();
+  });
+});
 
 // Event Listeners
 catalogSearch.addEventListener("input", debounce(renderCatalog, 200));
@@ -195,6 +231,55 @@ borrowKitForm.addEventListener("submit", async (e) => {
   }
 });
 
+lossForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  lossReturnError.classList.add("d-none");
+
+  const loanId = lossLoanIdInput.value;
+  if (!loanId || !activeLossLoan) return;
+
+  const returnedQuantities = {};
+  let totalLost = 0;
+
+  for (const input of lossItemsTbody.querySelectorAll(".loss-return-qty")) {
+    const compId = input.dataset.componentId;
+    const maxQty = Number(input.dataset.borrowedQty);
+    const val = Number(input.value);
+    if (!Number.isInteger(val) || val < 0 || val > maxQty) {
+      showFormError(lossReturnError, `Informe uma quantidade válida entre 0 e ${maxQty}.`);
+      return;
+    }
+    returnedQuantities[compId] = val;
+    totalLost += maxQty - val;
+  }
+
+  const returnNotes = lossReturnNotesInput.value.trim();
+  if (totalLost > 0 && !returnNotes) {
+    showFormError(lossReturnError, "Informe brevemente o motivo da baixa/avaria para registro na auditoria.");
+    return;
+  }
+
+  confirmLossReturnBtn.disabled = true;
+  confirmLossReturnBtn.innerHTML = `<span class="spinner-border spinner-border-sm me-1"></span> Registrando...`;
+
+  try {
+    await returnKitLoan(loanId, user, { returnedQuantities, returnNotes });
+    showSuccess(
+      totalLost > 0
+        ? `Devolução registrada com baixa de ${totalLost} componente(s).`
+        : "Kit devolvido integralmente ao estoque!"
+    );
+    getLossModal()?.hide();
+    await loadInitialData();
+  } catch (err) {
+    console.error("Erro na devolução com baixa:", err);
+    showFormError(lossReturnError, err.message || "Erro ao registrar devolução.");
+  } finally {
+    confirmLossReturnBtn.disabled = false;
+    confirmLossReturnBtn.innerHTML = `<i class="bi bi-box-arrow-in-left me-1"></i> Confirmar Devolução Ajustada`;
+  }
+});
+
 // Inicialização de dados
 await loadInitialData();
 
@@ -204,11 +289,13 @@ async function loadInitialData() {
     allKits = kits;
     allComponents = components;
 
-    populateComponentSelectOptions();
+    if (isFaculty) populateComponentSelectOptions();
     renderCatalog();
-    await renderMyKits();
-    if (isStaff) renderManageTable();
-    await renderHistoryTable();
+    if (canOperate) {
+      await renderMyKits();
+      await renderHistoryTable();
+    }
+    if (isFaculty) renderManageTable();
   } catch (err) {
     console.error("Erro ao carregar dados dos kits:", err);
     showError("Erro ao carregar dados: " + err.message);
@@ -216,7 +303,8 @@ async function loadInitialData() {
 }
 
 function populateComponentSelectOptions() {
-  selectComponentEl.innerHTML = `<option value="">Selecione um componente...</option>` +
+  selectComponentEl.innerHTML =
+    `<option value="">Selecione um componente...</option>` +
     allComponents
       .map((c) => {
         const code = c.internalCode ? ` [${c.internalCode}]` : "";
@@ -248,7 +336,7 @@ function renderCatalog() {
         <div class="lt-card p-4 text-center text-body-secondary">
           <i class="bi bi-box-seam fs-2 d-block mb-2"></i>
           <p class="mb-0 fw-medium">Nenhum kit de aula encontrado.</p>
-          ${isStaff ? `<p class="small text-body-secondary mt-1">Clique em "Criar Novo Kit" para cadastrar o primeiro kit de aula.</p>` : ""}
+          ${isFaculty ? `<p class="small text-body-secondary mt-1">Clique em "Criar Novo Kit" para cadastrar o primeiro kit de aula.</p>` : ""}
         </div>
       </div>`;
     return;
@@ -283,6 +371,17 @@ function renderCatalog() {
         })
         .join("");
 
+      const actionBtnHtml = canOperate
+        ? `<button
+            class="btn btn-sm ${isAvailable ? "btn-primary" : "btn-outline-warning"} w-100 borrow-kit-btn mt-auto"
+            data-id="${kit.id}"
+          >
+            <i class="bi bi-box-arrow-right me-1"></i> Retirar Kit em 1-Clique
+          </button>`
+        : `<button class="btn btn-sm btn-outline-secondary w-100 mt-auto" disabled>
+            <i class="bi bi-eye me-1"></i> Somente Consulta
+          </button>`;
+
       return `
         <div class="col-12 col-md-6 col-lg-4">
           <div class="lt-card h-100 d-flex flex-column p-3">
@@ -310,12 +409,7 @@ function renderCatalog() {
               </ul>
             </div>
 
-            <button
-              class="btn btn-sm ${isAvailable ? "btn-primary" : "btn-outline-warning"} w-100 borrow-kit-btn mt-auto"
-              data-id="${kit.id}"
-            >
-              <i class="bi bi-box-arrow-right me-1"></i> Retirar Kit em 1-Clique
-            </button>
+            ${actionBtnHtml}
           </div>
         </div>`;
     })
@@ -331,7 +425,6 @@ function renderCatalog() {
 }
 
 function openBorrowModal(kit) {
-  selectedKitForBorrow = kit;
   borrowKitIdInput.value = kit.id;
   borrowKitTitle.textContent = kit.name;
   borrowKitClass.textContent = kit.targetClass || "Aula prática";
@@ -385,32 +478,50 @@ async function renderMyKits() {
       return;
     }
 
+    const now = new Date();
+
     myKitsList.innerHTML = `
       <div class="list-group gap-2">
         ${myLoans
           .map((loan) => {
             const itemsCount = loan.items ? loan.items.reduce((acc, i) => acc + Number(i.quantity || 1), 0) : 0;
+            const expDate = loan.expectedReturnAt?.toDate
+              ? loan.expectedReturnAt.toDate()
+              : loan.expectedReturnAt
+              ? new Date(loan.expectedReturnAt)
+              : null;
+            const isOverdue = !!(expDate && expDate < now);
+
             return `
-            <div class="list-group-item d-flex justify-content-between align-items-center p-3 rounded-3 border">
+            <div class="list-group-item d-flex flex-wrap justify-content-between align-items-center gap-2 p-3 rounded-3 border">
               <div>
-                <div class="d-flex align-items-center gap-2 mb-1">
+                <div class="d-flex align-items-center gap-2 mb-1 flex-wrap">
                   <i class="bi bi-box-seam-fill text-primary"></i>
                   <span class="fw-bold">${escapeHtml(loan.kitName)}</span>
                   ${loan.targetClass ? `<span class="badge bg-secondary-subtle text-body border" style="font-size: 0.7rem;">${escapeHtml(loan.targetClass)}</span>` : ""}
+                  ${isOverdue ? `<span class="badge text-bg-danger" style="font-size: 0.7rem;">Em atraso</span>` : ""}
                 </div>
                 <div class="small text-body-secondary mb-1">
                   Componentes retirados: <strong>${itemsCount} un.</strong> ${loan.notes ? `| Observação: ${escapeHtml(loan.notes)}` : ""}
                 </div>
                 <div class="small text-body-secondary">
                   Retirado em: ${formatDateTime(loan.borrowedAt)}
+                  ${expDate ? ` · Previsão: <strong>${formatDate(expDate)}</strong>` : ""}
                 </div>
               </div>
-              <div>
+              <div class="d-flex flex-wrap gap-2">
                 <button
-                  class="btn btn-sm btn-outline-primary return-kit-btn d-flex align-items-center gap-1"
+                  class="btn btn-sm btn-primary return-kit-btn d-flex align-items-center gap-1"
                   data-loan-id="${loan.id}"
                 >
-                  <i class="bi bi-box-arrow-in-left"></i> Devolver Kit em 1-Clique
+                  <i class="bi bi-box-arrow-in-left"></i> Devolver 100% (1-Clique)
+                </button>
+                <button
+                  class="btn btn-sm btn-outline-warning return-kit-loss-btn d-flex align-items-center gap-1"
+                  data-loan-id="${loan.id}"
+                  title="Informar componentes queimados ou consumidos na aula"
+                >
+                  <i class="bi bi-exclamation-triangle"></i> Devolver com baixa/avaria
                 </button>
               </div>
             </div>`;
@@ -418,30 +529,123 @@ async function renderMyKits() {
           .join("")}
       </div>`;
 
-    myKitsList.querySelectorAll(".return-kit-btn").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        const loanId = btn.dataset.loanId;
-        btn.disabled = true;
-        btn.innerHTML = `<span class="spinner-border spinner-border-sm me-1"></span> Devolvendo...`;
-
-        try {
-          await returnKitLoan(loanId);
-          showSuccess("Kit devolvido com sucesso! Todos os componentes retornaram ao estoque.");
-          await loadInitialData();
-        } catch (err) {
-          console.error("Erro ao devolver kit:", err);
-          showError("Erro ao devolver kit: " + err.message);
-          btn.disabled = false;
-          btn.innerHTML = `<i class="bi bi-box-arrow-in-left"></i> Devolver Kit em 1-Clique`;
-        }
-      });
-    });
+    wireReturnButtons(myKitsList);
   } catch (err) {
     console.error("Erro ao renderizar meus kits:", err);
   }
 }
 
-/* =========================== GERENCIAR KITS (DOCENTE) =========================== */
+function wireReturnButtons(rootEl) {
+  rootEl.querySelectorAll(".return-kit-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const loanId = btn.dataset.loanId;
+      const originalHtml = btn.innerHTML;
+      btn.disabled = true;
+      btn.innerHTML = `<span class="spinner-border spinner-border-sm me-1"></span> Devolvendo...`;
+
+      try {
+        await returnKitLoan(loanId, user);
+        showSuccess("Kit devolvido com sucesso! Todos os componentes retornaram ao estoque.");
+        await loadInitialData();
+      } catch (err) {
+        console.error("Erro ao devolver kit:", err);
+        showError("Erro ao devolver kit: " + err.message);
+        btn.disabled = false;
+        btn.innerHTML = originalHtml;
+      }
+    });
+  });
+
+  rootEl.querySelectorAll(".return-kit-loss-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const loanId = btn.dataset.loanId;
+      await openLossReturnModal(loanId);
+    });
+  });
+}
+
+async function openLossReturnModal(loanId) {
+  try {
+    const loan = await getKitLoan(loanId);
+    if (!loan) {
+      showError("Empréstimo de kit não encontrado.");
+      return;
+    }
+
+    activeLossLoan = loan;
+    lossLoanIdInput.value = loan.id;
+    lossKitNameEl.textContent = loan.kitName || "Kit de Aula";
+    lossKitBorrowerEl.textContent = `Retirado por: ${loan.userName || "Usuário"} em ${formatDateTime(loan.borrowedAt)}`;
+    lossReturnNotesInput.value = "";
+    lossReturnError.classList.add("d-none");
+
+    lossItemsTbody.innerHTML = (loan.items || [])
+      .map((item) => {
+        const borrowedQty = Number(item.quantity || 1);
+        return `
+          <tr>
+            <td class="ps-3 py-2 small">
+              <div class="fw-medium">${escapeHtml(item.componentTypeName)}</div>
+              ${item.internalCode ? `<div class="text-body-secondary" style="font-size: 0.75rem;">Cód: ${escapeHtml(item.internalCode)}</div>` : ""}
+            </td>
+            <td class="py-2 text-center small fw-semibold">${borrowedQty} un.</td>
+            <td class="py-2 text-center">
+              <input
+                type="number"
+                class="form-control form-control-sm text-center mx-auto loss-return-qty"
+                style="max-width: 90px;"
+                min="0"
+                max="${borrowedQty}"
+                value="${borrowedQty}"
+                data-component-id="${escapeHtml(item.componentId)}"
+                data-borrowed-qty="${borrowedQty}"
+              />
+            </td>
+            <td class="pe-3 py-2 text-end small">
+              <span class="badge bg-secondary-subtle text-body border loss-delta-badge">0 baixa</span>
+            </td>
+          </tr>`;
+      })
+      .join("");
+
+    const updateLossSummary = () => {
+      let totalLost = 0;
+      lossItemsTbody.querySelectorAll("tr").forEach((row) => {
+        const input = row.querySelector(".loss-return-qty");
+        const badge = row.querySelector(".loss-delta-badge");
+        if (!input || !badge) return;
+        const maxQty = Number(input.dataset.borrowedQty);
+        const val = Math.max(0, Math.min(maxQty, Number(input.value || 0)));
+        const lost = maxQty - val;
+        totalLost += lost;
+        if (lost > 0) {
+          badge.className = "badge bg-danger-subtle text-danger border border-danger-subtle loss-delta-badge";
+          badge.textContent = `-${lost} baixa`;
+        } else {
+          badge.className = "badge bg-secondary-subtle text-body border loss-delta-badge";
+          badge.textContent = "0 baixa";
+        }
+      });
+      lossSummaryBadge.textContent = `${totalLost} unidade(s) com baixa`;
+      lossSummaryBadge.className =
+        totalLost > 0
+          ? "badge bg-danger-subtle text-danger border border-danger-subtle"
+          : "badge bg-success-subtle text-success border border-success-subtle";
+    };
+
+    lossItemsTbody.querySelectorAll(".loss-return-qty").forEach((input) => {
+      input.addEventListener("input", updateLossSummary);
+    });
+    updateLossSummary();
+
+    getLossModal()?.show();
+  } catch (err) {
+    console.error("Erro ao abrir modal de baixa/avaria:", err);
+    showError("Não foi possível abrir a devolução detalhada: " + err.message);
+  }
+}
+
+/* =========================== GERENCIAR KITS (DOCENTE / ADMIN) =========================== */
 
 function renderManageTable() {
   if (allKits.length === 0) {
@@ -492,7 +696,7 @@ function renderManageTable() {
           await loadInitialData();
         } catch (err) {
           console.error("Erro ao excluir kit:", err);
-          showError("Erro ao excluir kit: " + err.message);
+          showError(err.message);
         }
       }
     });
@@ -504,7 +708,7 @@ function openEditModal(kit) {
   kitNameInput.value = kit.name;
   kitTargetClassInput.value = kit.targetClass || "";
   kitDescriptionInput.value = kit.description || "";
-  draftKitItems = Array.from(kit.items || []);
+  draftKitItems = (kit.items || []).map((i) => ({ ...i }));
 
   kitModalTitle.innerHTML = `<i class="bi bi-pencil text-primary me-1"></i> Editar Kit de Aula Prática`;
   renderDraftKitItems();
@@ -534,7 +738,8 @@ function renderDraftKitItems() {
   }
 
   kitItemsTbody.innerHTML = draftKitItems
-    .map((item, idx) => `
+    .map(
+      (item, idx) => `
       <tr>
         <td class="ps-2 py-1 fw-medium small">${escapeHtml(item.componentTypeName)}</td>
         <td class="py-1 small text-body-secondary">${escapeHtml(item.internalCode || "-")}</td>
@@ -553,11 +758,12 @@ function renderDraftKitItems() {
             <i class="bi bi-trash"></i>
           </button>
         </td>
-      </tr>`)
+      </tr>`
+    )
     .join("");
 
   kitItemsTbody.querySelectorAll(".qty-input").forEach((input) => {
-    input.addEventListener("change", (e) => {
+    input.addEventListener("change", () => {
       const idx = Number(input.dataset.index);
       const val = Number(input.value);
       if (val > 0 && draftKitItems[idx]) {
@@ -583,28 +789,69 @@ async function renderHistoryTable() {
     if (history.length === 0) {
       kitHistoryTbody.innerHTML = `
         <tr>
-          <td class="ps-3 py-3 text-body-secondary small" colspan="5">Nenhuma movimentação de kit registrada ainda.</td>
+          <td class="ps-3 py-3 text-body-secondary small" colspan="6">Nenhuma movimentação de kit registrada ainda.</td>
         </tr>`;
       return;
     }
 
+    const now = new Date();
+
     kitHistoryTbody.innerHTML = history
       .map((item) => {
-        const isReturned = item.status === "DEVOLVIDO" || item.returnedAt;
+        const isReturned = item.status === "DEVOLVIDO" || !!item.returnedAt;
+        const expDate = item.expectedReturnAt?.toDate
+          ? item.expectedReturnAt.toDate()
+          : item.expectedReturnAt
+          ? new Date(item.expectedReturnAt)
+          : null;
+        const isOverdue = !isReturned && expDate && expDate < now;
+        const canReturnThis = !isReturned && (isFaculty || item.userId === user.uid);
+
+        let statusBadgeHtml = "";
+        if (isReturned) {
+          statusBadgeHtml = `<span class="badge bg-secondary-subtle text-body border">Devolvido</span>`;
+          if (item.hasLoss) {
+            statusBadgeHtml += ` <span class="badge bg-warning-subtle text-warning border border-warning-subtle" title="${escapeHtml(item.returnNotes || "Baixa/avaria registrada")}">${item.totalLostCount} baixa(s)</span>`;
+          }
+        } else if (isOverdue) {
+          statusBadgeHtml = `<span class="badge text-bg-danger">Em atraso (${formatDate(expDate)})</span>`;
+        } else {
+          statusBadgeHtml = `<span class="badge bg-primary-subtle text-primary border border-primary-subtle">Ativo (Em posse)</span>`;
+        }
+
+        const returnedInfoHtml = isReturned
+          ? `<div>${formatDateTime(item.returnedAt)}</div>
+             ${
+               item.returnedByName && item.returnedByUid !== item.userId
+                 ? `<div class="text-body-secondary" style="font-size: 0.72rem;">por ${escapeHtml(item.returnedByName)}</div>`
+                 : ""
+             }`
+          : "-";
+
+        const actionBtnsHtml = canReturnThis
+          ? `<div class="d-inline-flex gap-1">
+               <button class="btn btn-sm btn-outline-primary py-0 px-2 return-kit-btn" data-loan-id="${item.id}" title="Devolver 100% em 1-clique">
+                 <i class="bi bi-box-arrow-in-left"></i> 100%
+               </button>
+               <button class="btn btn-sm btn-outline-warning py-0 px-2 return-kit-loss-btn" data-loan-id="${item.id}" title="Devolver informando baixa/avaria">
+                 <i class="bi bi-exclamation-triangle"></i>
+               </button>
+             </div>`
+          : `<span class="text-body-secondary small">—</span>`;
+
         return `
         <tr>
           <td class="ps-3 py-2 fw-semibold">${escapeHtml(item.kitName)}</td>
           <td class="py-2 small">${escapeHtml(item.userName)}</td>
-          <td class="py-2">
-            <span class="badge ${isReturned ? "bg-secondary-subtle text-body border" : "bg-primary-subtle text-primary border border-primary-subtle"}">
-              ${isReturned ? "Devolvido" : "Ativo (Em posse)"}
-            </span>
-          </td>
+          <td class="py-2">${statusBadgeHtml}</td>
           <td class="py-2 small text-body-secondary">${formatDateTime(item.borrowedAt)}</td>
-          <td class="pe-3 py-2 small text-body-secondary">${isReturned ? formatDateTime(item.returnedAt) : "-"}</td>
+          <td class="py-2 small text-body-secondary">${returnedInfoHtml}</td>
+          <td class="pe-3 py-2 text-end">${actionBtnsHtml}</td>
         </tr>`;
       })
       .join("");
+
+    wireReturnButtons(kitHistoryTbody);
   } catch (err) {
     console.error("Erro ao carregar histórico de kits:", err);
   }

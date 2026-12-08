@@ -68,9 +68,16 @@
 
         <div id="form-error" class="alert alert-danger py-2 small mt-3 d-none"></div>
 
-        <div class="d-flex justify-content-end gap-2 mt-4 pt-3 border-top">
-          <a href="components.html" class="btn btn-outline-secondary">Cancelar</a>
-          <button type="submit" id="submit-btn" class="btn btn-primary">Salvar componente</button>
+        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mt-4 pt-3 border-top">
+          <div>
+            <button type="button" id="delete-component-btn" class="btn btn-outline-danger d-none">
+              <i class="bi bi-trash me-1"></i> Excluir componente
+            </button>
+          </div>
+          <div class="d-flex gap-2 ms-auto">
+            <a href="components.html" id="cancel-btn" class="btn btn-outline-secondary">Cancelar</a>
+            <button type="submit" id="submit-btn" class="btn btn-primary">Salvar componente</button>
+          </div>
         </div>
       </form>
 

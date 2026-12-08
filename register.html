@@ -14,7 +14,7 @@
     <div class="lt-card lt-auth-card p-4">
       <h1 class="h5 mb-1">Criar conta</h1>
       <p class="text-body-secondary small mb-4">
-        Sua conta começa com acesso apenas de consulta. Peça a um administrador para liberar seu papel de Docente.
+        Sua conta começa com acesso apenas de consulta (Visitante). Peça a um administrador para liberar seu perfil de Aluno ou Docente.
       </p>
 
       <form id="register-form">
@@ -44,8 +44,8 @@
 
   <script type="module">
     import { createUserWithEmailAndPassword, updateProfile } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-    import { doc, setDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
-    import { auth, db } from "./js/firebase-config.js";
+    import { auth } from "./js/firebase-config.js";
+    import { createUserProfile } from "./js/data.js";
 
     const form = document.getElementById("register-form");
     const errorBox = document.getElementById("register-error");
@@ -65,12 +65,11 @@
         const credential = await createUserWithEmailAndPassword(auth, email, password);
         await updateProfile(credential.user, { displayName: name });
 
-        await setDoc(doc(db, "users", credential.user.uid), {
+        await createUserProfile(credential.user.uid, {
           name,
           email,
           role: "VISITANTE",
           active: true,
-          createdAt: serverTimestamp(),
         });
 
         window.location.href = "index.html";

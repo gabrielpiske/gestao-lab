@@ -7,7 +7,7 @@ import {
   STOCK_MOVEMENT_REASONS,
 } from "./utils.js";
 
-const user = await requireAuth();
+const user = await requireAuth({ requireWrite: true });
 renderLayout(user, "movements");
 
 const reasonLabels = Object.fromEntries(

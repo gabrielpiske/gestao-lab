@@ -1,7 +1,13 @@
 // js/admin-history.js
 import { requireAuth } from "./auth-guard.js";
 import { renderLayout } from "./nav.js";
-import { adminAuditSummary, loadUnifiedAuditData, returnLoan, returnMicrocontrollerLoan } from "./data.js";
+import {
+  adminAuditSummary,
+  loadUnifiedAuditData,
+  returnLoan,
+  returnMicrocontrollerLoan,
+  returnKitLoan,
+} from "./data.js";
 import {
   escapeHtml,
   formatDateTime,
@@ -513,8 +519,15 @@ function openRecordModal(item) {
       </div>
       <div class="list-group-item d-flex justify-content-between px-0">
         <span class="text-body-secondary">Devolução Efetiva:</span>
-        <span>${item.returnedAt ? formatDateTime(item.returnedAt) : (item.status === "DEVOLVIDO" ? "Devolvido / Concluído" : "Pendente (Em aberto)")}</span>
+        <span>${item.returnedAt ? formatDateTime(item.returnedAt) : (item.status === "DEVOLVIDO" ? "Devolvido / Concluído" : "Pendente (Em aberto)")}${item.returnedByName ? ` <small class="text-body-secondary">(por ${escapeHtml(item.returnedByName)})</small>` : ""}</span>
       </div>`;
+    if (item.sourceType === "KIT_LOAN" && item.hasLoss) {
+      detailsHtml += `
+      <div class="list-group-item d-flex justify-content-between px-0">
+        <span class="text-body-secondary">Baixa / Avaria em Aula:</span>
+        <span class="text-warning fw-semibold">${item.totalLostCount} unidade(s) não retornada(s)</span>
+      </div>`;
+    }
   }
 
   if (item.notes) {
@@ -527,13 +540,17 @@ function openRecordModal(item) {
 
   detailsHtml += `</div>`;
 
-  const isOpenLoan = (item.sourceType === "TOOL_LOAN" || item.sourceType === "MICRO_LOAN") && (item.status === "EM_ABERTO" || item.status === "ATRASADO");
+  const isOpenLoan =
+    (item.sourceType === "TOOL_LOAN" ||
+      item.sourceType === "MICRO_LOAN" ||
+      item.sourceType === "KIT_LOAN") &&
+    (item.status === "EM_ABERTO" || item.status === "ATRASADO");
   if (isOpenLoan) {
     detailsHtml += `
       <div class="p-3 bg-primary-subtle border border-primary-subtle rounded-3 d-flex flex-wrap justify-content-between align-items-center gap-2 mt-2">
         <div>
           <strong class="d-block text-primary">Empréstimo em Aberto</strong>
-          <span class="small text-body-secondary">Deseja registrar a devolução deste item agora?</span>
+          <span class="small text-body-secondary">Deseja registrar a devolução ${item.sourceType === "KIT_LOAN" ? "integral (100%) deste kit" : "deste item"} agora?</span>
         </div>
         <button id="modal-return-loan-btn" class="btn btn-sm btn-primary">
           <i class="bi bi-box-arrow-in-left me-1"></i> Registrar Devolução
@@ -550,9 +567,11 @@ function openRecordModal(item) {
       returnBtn.innerHTML = `<span class="spinner-border spinner-border-sm me-1" role="status"></span> Devolvendo...`;
       try {
         if (item.sourceType === "TOOL_LOAN") {
-          await returnLoan(item.raw.toolId, item.id);
-        } else {
-          await returnMicrocontrollerLoan(item.raw.microcontrollerId, item.id);
+          await returnLoan(item.raw.toolId, item.id, user);
+        } else if (item.sourceType === "MICRO_LOAN") {
+          await returnMicrocontrollerLoan(item.raw.microcontrollerId, item.id, user);
+        } else if (item.sourceType === "KIT_LOAN") {
+          await returnKitLoan(item.id, user);
         }
         showSuccess("Devolução registrada com sucesso!");
         recordModalInstance?.hide();

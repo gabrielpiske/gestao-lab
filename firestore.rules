@@ -1,10 +1,89 @@
 rules_version = '2';
 
+// ===============================================================
+// Modelo de Dados Assumido — LabTrack
+// ===============================================================
+//
+// Coleção: users/{userId} (ID = UID do Firebase Authentication)
+//   - name: string (obrigatório, 1..150) - nome de exibição
+//   - email: string (obrigatório, 3..254, imutável) - e-mail institucional
+//   - role: string (obrigatório) - 'ADMIN' | 'DOCENTE' | 'ALUNO' | 'VISITANTE'
+//   - active: bool (obrigatório) - conta ativa no laboratório
+//   - createdAt: timestamp (opcional, imutável após criação)
+//
+// Coleção: componentTypes/{typeId}
+//   - name: string (obrigatório, 1..120)
+//   - description: string (opcional, <= 500)
+//   - icon: string (opcional, <= 80)
+//   - attributes: list (opcional, <= 60 atributos embutidos)
+//   - createdBy, createdByName, updatedBy, updatedByName: string (opcionais)
+//   - createdAt, updatedAt: timestamp (opcionais; createdAt imutável)
+//
+// Coleção: components/{componentId}
+//   - quantity: number (obrigatório, >= 0)
+//   - minQuantity: number (obrigatório, >= 0)
+//   - critical: bool (obrigatório; para operadores: quantity <= minQuantity)
+//   - componentTypeId, componentTypeName, internalCode, location,
+//     supplier, manufacturer, acquisitionDate, notes: string/null (opcionais)
+//   - price: number/null (opcional, >= 0)
+//   - attributes: map/null (opcional, <= 60 chaves)
+//   - createdAt, updatedAt: timestamp (opcionais; createdAt imutável)
+//
+// Coleção: stockMovements/{movementId} (trilha de auditoria imutável)
+//   - userId: string (obrigatório, == request.auth.uid)
+//   - componentId: string (obrigatório, 1..128)
+//   - type: string (obrigatório) - 'ENTRADA' | 'SAIDA'
+//   - quantity: number (obrigatório, > 0)
+//   - componentTypeName, componentInternalCode, reason, notes, userName,
+//     kitId, kitLoanId, kitName: string/null (opcionais)
+//   - occurredAt: timestamp (opcional)
+//
+// Coleções: tools/{toolId} e microcontrollers/{microcontrollerId}
+//   - name: string (obrigatório, 1..150)
+//   - status: string (obrigatório) - 'DISPONIVEL' | 'EMPRESTADA' | 'MANUTENCAO' | 'INDISPONIVEL'
+//   - currentLoan: map | null (obrigatório null quando não EMPRESTADA; map quando EMPRESTADA)
+//   - campos descritivos (patrimonio, condition, manufacturer, model, serialNumber,
+//     family, connectivity, voltage, location, notes) e metadados de auditoria
+//
+// Coleções: toolLoans/{loanId} e microcontrollerLoans/{loanId}
+//   - userId: string (obrigatório, == request.auth.uid na criação)
+//   - toolId / microcontrollerId: string (obrigatório, 1..128)
+//   - returnedAt: timestamp | null (null na criação; preenchido apenas na devolução)
+//   - returnedByUid, returnedByName: string/null (opcionais na devolução)
+//   - toolName / microcontrollerName, userName, notes, borrowedAt, expectedReturnAt
+//
+// Coleção: kits/{kitId}
+//   - name: string (obrigatório, 1..150)
+//   - items: list (obrigatório, 1..100 componentes vinculados)
+//   - description, targetClass, createdBy, createdByName, createdAt, updatedAt
+//
+// Coleção: kitLoans/{loanId}
+//   - userId: string (obrigatório, == request.auth.uid na criação)
+//   - kitId: string (obrigatório, 1..128)
+//   - status: string (obrigatório) - 'ATIVO' na criação -> 'DEVOLVIDO' na devolução
+//   - items: list (obrigatório, 1..100 itens emprestados)
+//   - returnedAt: timestamp | null (null na criação; preenchido na devolução)
+//   - userEmail: proibido na criação (prevenção de exposição de PII)
+//   - campos de devolução: returnedByUid, returnedByName, returnedItems,
+//     hasLoss, totalLostCount, returnNotes
+//
+// ===============================================================
+
 service cloud.firestore {
   match /databases/{database}/documents {
 
+    /* ---------------- FUNÇÕES AUXILIARES DE AUTENTICAÇÃO E RBAC ---------------- */
+
     function isSignedIn() {
       return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function userDocExists() {
+      return exists(/databases/$(database)/documents/users/$(request.auth.uid));
     }
 
     function userProfile() {
@@ -12,7 +91,7 @@ service cloud.firestore {
     }
 
     function isActive() {
-      return isSignedIn() && userProfile().active == true;
+      return isSignedIn() && userDocExists() && userProfile().active == true;
     }
 
     function myRole() {
@@ -23,51 +102,379 @@ service cloud.firestore {
       return isActive() && myRole() == 'ADMIN';
     }
 
-    function isStaff() {
+    function isFaculty() {
+      return isActive() && myRole() in ['ADMIN', 'DOCENTE'];
+    }
+
+    function isOperator() {
       return isActive() && myRole() in ['ADMIN', 'DOCENTE', 'ALUNO'];
+    }
+
+    function isValidRole(role) {
+      return role in ['ADMIN', 'DOCENTE', 'ALUNO', 'VISITANTE'];
+    }
+
+    function isValidItemStatus(status) {
+      return status in ['DISPONIVEL', 'EMPRESTADA', 'MANUTENCAO', 'INDISPONIVEL'];
+    }
+
+    /* ---------------- FUNÇÕES AUXILIARES DE VALIDAÇÃO DE TIPOS E LIMITES ---------------- */
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data)
+        || data[field] == null
+        || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptionalNumber(data, field, minVal, maxVal) {
+      return !(field in data)
+        || data[field] == null
+        || (data[field] is number && data[field] >= minVal && data[field] <= maxVal);
+    }
+
+    function isOptionalBool(data, field) {
+      return !(field in data)
+        || data[field] == null
+        || data[field] is bool;
+    }
+
+    function isOptionalTimestamp(data, field) {
+      return !(field in data)
+        || data[field] == null
+        || data[field] is timestamp;
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    /* ---------------- VALIDADORES DE DOMÍNIO (CREATE & UPDATE) ---------------- */
+
+    function isValidUser(data) {
+      return data.keys().hasAll(['name', 'email', 'role', 'active'])
+        && data.keys().hasOnly(['name', 'email', 'role', 'active', 'createdAt'])
+        && isValidString(data.name, 1, 150)
+        && isValidString(data.email, 1, 254)
+        && isValidRole(data.role)
+        && data.active is bool
+        && isOptionalTimestamp(data, 'createdAt');
+    }
+
+    function isValidComponentType(data) {
+      return data.keys().hasOnly([
+          'name', 'description', 'icon', 'attributes',
+          'createdBy', 'createdByName', 'createdAt',
+          'updatedAt', 'updatedBy', 'updatedByName'
+        ])
+        && 'name' in data
+        && isValidString(data.name, 1, 120)
+        && isOptionalString(data, 'description', 500)
+        && isOptionalString(data, 'icon', 80)
+        && (!('attributes' in data) || (data.attributes is list && data.attributes.size() <= 60))
+        && isOptionalString(data, 'createdBy', 128)
+        && isOptionalString(data, 'createdByName', 150)
+        && isOptionalTimestamp(data, 'createdAt')
+        && isOptionalTimestamp(data, 'updatedAt')
+        && isOptionalString(data, 'updatedBy', 128)
+        && isOptionalString(data, 'updatedByName', 150);
+    }
+
+    function isValidComponent(data) {
+      return data.keys().hasAll(['quantity', 'minQuantity', 'critical'])
+        && data.keys().hasOnly([
+          'componentTypeId', 'componentTypeName', 'internalCode', 'location',
+          'quantity', 'minQuantity', 'supplier', 'manufacturer',
+          'acquisitionDate', 'price', 'notes', 'attributes', 'critical',
+          'createdAt', 'updatedAt', 'createdBy', 'createdByName',
+          'updatedBy', 'updatedByName'
+        ])
+        && data.quantity is number && data.quantity >= 0 && data.quantity <= 1000000000
+        && data.minQuantity is number && data.minQuantity >= 0 && data.minQuantity <= 1000000000
+        && data.critical is bool
+        && isOptionalString(data, 'componentTypeId', 128)
+        && isOptionalString(data, 'componentTypeName', 150)
+        && isOptionalString(data, 'internalCode', 100)
+        && isOptionalString(data, 'location', 150)
+        && isOptionalString(data, 'supplier', 150)
+        && isOptionalString(data, 'manufacturer', 150)
+        && isOptionalString(data, 'acquisitionDate', 40)
+        && isOptionalNumber(data, 'price', 0, 1000000000)
+        && isOptionalString(data, 'notes', 2000)
+        && (!('attributes' in data) || data.attributes == null || (data.attributes is map && data.attributes.size() <= 60))
+        && isOptionalTimestamp(data, 'createdAt')
+        && isOptionalTimestamp(data, 'updatedAt')
+        && isOptionalString(data, 'createdBy', 128)
+        && isOptionalString(data, 'createdByName', 150)
+        && isOptionalString(data, 'updatedBy', 128)
+        && isOptionalString(data, 'updatedByName', 150);
+    }
+
+    function isValidStockMovement(data) {
+      return data.keys().hasAll(['userId', 'type', 'quantity', 'componentId'])
+        && data.keys().hasOnly([
+          'componentId', 'componentTypeName', 'componentInternalCode',
+          'type', 'reason', 'quantity', 'notes',
+          'userId', 'userName', 'occurredAt',
+          'kitId', 'kitLoanId', 'kitName'
+        ])
+        && data.userId == request.auth.uid
+        && data.type in ['ENTRADA', 'SAIDA']
+        && data.quantity is number && data.quantity > 0 && data.quantity <= 1000000000
+        && isValidString(data.componentId, 1, 128)
+        && isOptionalString(data, 'componentTypeName', 150)
+        && isOptionalString(data, 'componentInternalCode', 100)
+        && isOptionalString(data, 'reason', 250)
+        && isOptionalString(data, 'notes', 2000)
+        && isOptionalString(data, 'userName', 150)
+        && isOptionalTimestamp(data, 'occurredAt')
+        && isOptionalString(data, 'kitId', 128)
+        && isOptionalString(data, 'kitLoanId', 128)
+        && isOptionalString(data, 'kitName', 150);
+    }
+
+    function isValidCurrentLoanMap(loan) {
+      return loan is map
+        && loan.keys().hasOnly(['loanId', 'userId', 'userName', 'borrowedAt', 'expectedReturnAt', 'notes'])
+        && (!('userId' in loan) || isValidString(loan.userId, 1, 128))
+        && isOptionalString(loan, 'loanId', 128)
+        && isOptionalString(loan, 'userName', 150)
+        && isOptionalTimestamp(loan, 'borrowedAt')
+        && isOptionalTimestamp(loan, 'expectedReturnAt')
+        && isOptionalString(loan, 'notes', 1000);
+    }
+
+    function isValidTool(data) {
+      return data.keys().hasAll(['name', 'status', 'currentLoan'])
+        && data.keys().hasOnly([
+          'name', 'patrimonio', 'condition', 'manufacturer', 'model',
+          'serialNumber', 'location', 'notes', 'status', 'currentLoan',
+          'createdAt', 'updatedAt', 'createdBy', 'createdByName',
+          'updatedBy', 'updatedByName'
+        ])
+        && isValidString(data.name, 1, 150)
+        && isValidItemStatus(data.status)
+        && (data.status == 'EMPRESTADA'
+            ? isValidCurrentLoanMap(data.currentLoan)
+            : data.currentLoan == null)
+        && isOptionalString(data, 'patrimonio', 100)
+        && isOptionalString(data, 'condition', 50)
+        && isOptionalString(data, 'manufacturer', 150)
+        && isOptionalString(data, 'model', 150)
+        && isOptionalString(data, 'serialNumber', 150)
+        && isOptionalString(data, 'location', 150)
+        && isOptionalString(data, 'notes', 2000)
+        && isOptionalTimestamp(data, 'createdAt')
+        && isOptionalTimestamp(data, 'updatedAt')
+        && isOptionalString(data, 'createdBy', 128)
+        && isOptionalString(data, 'createdByName', 150)
+        && isOptionalString(data, 'updatedBy', 128)
+        && isOptionalString(data, 'updatedByName', 150);
+    }
+
+    function isValidToolLoan(data) {
+      return data.keys().hasAll(['userId', 'toolId', 'returnedAt'])
+        && data.keys().hasOnly([
+          'toolId', 'toolName', 'userId', 'userName',
+          'borrowedAt', 'expectedReturnAt', 'returnedAt',
+          'returnedByUid', 'returnedByName', 'notes'
+        ])
+        && isValidString(data.userId, 1, 128)
+        && isValidString(data.toolId, 1, 128)
+        && isOptionalString(data, 'toolName', 150)
+        && isOptionalString(data, 'userName', 150)
+        && isOptionalTimestamp(data, 'borrowedAt')
+        && isOptionalTimestamp(data, 'expectedReturnAt')
+        && isOptionalTimestamp(data, 'returnedAt')
+        && isOptionalString(data, 'returnedByUid', 128)
+        && isOptionalString(data, 'returnedByName', 150)
+        && isOptionalString(data, 'notes', 2000);
+    }
+
+    function isValidMicrocontroller(data) {
+      return data.keys().hasAll(['name', 'status', 'currentLoan'])
+        && data.keys().hasOnly([
+          'name', 'family', 'connectivity', 'patrimonio', 'condition',
+          'manufacturer', 'model', 'serialNumber', 'voltage', 'location',
+          'notes', 'status', 'currentLoan', 'createdAt', 'updatedAt',
+          'createdBy', 'createdByName', 'updatedBy', 'updatedByName'
+        ])
+        && isValidString(data.name, 1, 150)
+        && isValidItemStatus(data.status)
+        && (data.status == 'EMPRESTADA'
+            ? isValidCurrentLoanMap(data.currentLoan)
+            : data.currentLoan == null)
+        && isOptionalString(data, 'family', 100)
+        && isOptionalString(data, 'connectivity', 100)
+        && isOptionalString(data, 'patrimonio', 100)
+        && isOptionalString(data, 'condition', 50)
+        && isOptionalString(data, 'manufacturer', 150)
+        && isOptionalString(data, 'model', 150)
+        && isOptionalString(data, 'serialNumber', 150)
+        && isOptionalString(data, 'voltage', 50)
+        && isOptionalString(data, 'location', 150)
+        && isOptionalString(data, 'notes', 2000)
+        && isOptionalTimestamp(data, 'createdAt')
+        && isOptionalTimestamp(data, 'updatedAt')
+        && isOptionalString(data, 'createdBy', 128)
+        && isOptionalString(data, 'createdByName', 150)
+        && isOptionalString(data, 'updatedBy', 128)
+        && isOptionalString(data, 'updatedByName', 150);
+    }
+
+    function isValidMicrocontrollerLoan(data) {
+      return data.keys().hasAll(['userId', 'microcontrollerId', 'returnedAt'])
+        && data.keys().hasOnly([
+          'microcontrollerId', 'microcontrollerName', 'userId', 'userName',
+          'borrowedAt', 'expectedReturnAt', 'returnedAt',
+          'returnedByUid', 'returnedByName', 'notes'
+        ])
+        && isValidString(data.userId, 1, 128)
+        && isValidString(data.microcontrollerId, 1, 128)
+        && isOptionalString(data, 'microcontrollerName', 150)
+        && isOptionalString(data, 'userName', 150)
+        && isOptionalTimestamp(data, 'borrowedAt')
+        && isOptionalTimestamp(data, 'expectedReturnAt')
+        && isOptionalTimestamp(data, 'returnedAt')
+        && isOptionalString(data, 'returnedByUid', 128)
+        && isOptionalString(data, 'returnedByName', 150)
+        && isOptionalString(data, 'notes', 2000);
+    }
+
+    function isValidKit(data) {
+      return data.keys().hasAll(['name', 'items'])
+        && data.keys().hasOnly([
+          'name', 'description', 'targetClass', 'items',
+          'createdBy', 'createdByName', 'createdAt',
+          'updatedAt', 'updatedBy', 'updatedByName'
+        ])
+        && isValidString(data.name, 1, 150)
+        && data.items is list
+        && data.items.size() > 0
+        && data.items.size() <= 100
+        && isOptionalString(data, 'description', 2000)
+        && isOptionalString(data, 'targetClass', 150)
+        && isOptionalString(data, 'createdBy', 128)
+        && isOptionalString(data, 'createdByName', 150)
+        && isOptionalTimestamp(data, 'createdAt')
+        && isOptionalTimestamp(data, 'updatedAt')
+        && isOptionalString(data, 'updatedBy', 128)
+        && isOptionalString(data, 'updatedByName', 150);
+    }
+
+    function isValidKitLoan(data) {
+      return data.keys().hasAll(['userId', 'kitId', 'status', 'returnedAt', 'items'])
+        && data.keys().hasOnly([
+          'kitId', 'kitName', 'targetClass', 'userId', 'userName', 'userEmail',
+          'items', 'borrowedAt', 'expectedReturnAt', 'returnedAt', 'status',
+          'notes', 'returnedByUid', 'returnedByName', 'returnedItems',
+          'hasLoss', 'totalLostCount', 'returnNotes'
+        ])
+        && isValidString(data.userId, 1, 128)
+        && isValidString(data.kitId, 1, 128)
+        && data.status in ['ATIVO', 'DEVOLVIDO']
+        && data.items is list
+        && data.items.size() > 0
+        && data.items.size() <= 100
+        && isOptionalString(data, 'kitName', 150)
+        && isOptionalString(data, 'targetClass', 150)
+        && isOptionalString(data, 'userName', 150)
+        && isOptionalString(data, 'userEmail', 254)
+        && isOptionalTimestamp(data, 'borrowedAt')
+        && isOptionalTimestamp(data, 'expectedReturnAt')
+        && isOptionalTimestamp(data, 'returnedAt')
+        && isOptionalString(data, 'notes', 2000)
+        && isOptionalString(data, 'returnedByUid', 128)
+        && isOptionalString(data, 'returnedByName', 150)
+        && (!('returnedItems' in data) || data.returnedItems == null || (data.returnedItems is list && data.returnedItems.size() <= 100))
+        && isOptionalBool(data, 'hasLoss')
+        && isOptionalNumber(data, 'totalLostCount', 0, 1000000)
+        && isOptionalString(data, 'returnNotes', 2000);
+    }
+
+    function isOperatorItemLoanTransition() {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'currentLoan'])
+        && (
+          (resource.data.status == 'DISPONIVEL'
+            && request.resource.data.status == 'EMPRESTADA'
+            && request.resource.data.currentLoan is map
+            && request.resource.data.currentLoan.userId == request.auth.uid)
+          || (resource.data.status == 'EMPRESTADA'
+              && resource.data.currentLoan != null
+              && resource.data.currentLoan.userId == request.auth.uid
+              && request.resource.data.status == 'DISPONIVEL'
+              && request.resource.data.currentLoan == null)
+        );
     }
 
     /* ---------------- USERS ---------------- */
     match /users/{userId} {
-      // Emails e papéis só são visíveis ao próprio usuário ou à administração.
-      allow read: if isAdmin() || (isSignedIn() && request.auth.uid == userId);
+      // E-mails e papéis só são visíveis ao próprio usuário ou à administração.
+      allow read: if isAdmin() || isOwner(userId);
 
-      // Auto-cadastro: o próprio usuário só pode criar o PRÓPRIO documento,
-      // e sempre com papel VISITANTE (evita se auto-promover a ADMIN).
-      allow create: if isAdmin()
-        || (isSignedIn() && request.auth.uid == userId
-            && request.resource.data.keys().hasOnly(['name', 'email', 'role', 'active', 'createdAt'])
-            && request.resource.data.name is string
-            && request.resource.data.email is string
-            && request.resource.data.role == 'VISITANTE'
-            && request.resource.data.active == true);
+      // Criação por ADMIN ou auto-cadastro no primeiro login sempre como VISITANTE ativo.
+      allow create: if isValidUser(request.resource.data)
+        && (
+          isAdmin()
+          || (isOwner(userId)
+              && request.resource.data.role == 'VISITANTE'
+              && request.resource.data.active == true)
+        );
 
-      // Um usuário pode atualizar o próprio perfil, mas NUNCA o próprio papel
-      // ou status de ativo/inativo — só um ADMIN pode fazer isso.
-      allow update: if isAdmin()
-        || (isSignedIn() && request.auth.uid == userId
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name'])
-            && request.resource.data.name is string);
+      // ADMIN gerencia nome, papel e ativo (sem poder rebaixar ou desativar a própria conta);
+      // o próprio usuário só pode alterar o seu nome.
+      allow update: if isValidUser(request.resource.data)
+        && (
+          (isAdmin()
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'role', 'active'])
+            && (request.auth.uid != userId
+                || (request.resource.data.role == 'ADMIN' && request.resource.data.active == true)))
+          || (isOwner(userId)
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name']))
+        );
 
-      allow delete: if isAdmin();
+      // Impede que um administrador exclua o próprio perfil.
+      allow delete: if isAdmin() && request.auth.uid != userId;
     }
 
     /* ---------------- COMPONENT TYPES (+ atributos + opções embutidos) ---------------- */
     match /componentTypes/{typeId} {
       allow read: if isActive();
-      allow create, update, delete: if isAdmin();
+      allow create: if isAdmin() && isValidComponentType(request.resource.data);
+      allow update: if isAdmin()
+        && isValidComponentType(request.resource.data)
+        && areImmutableFieldsUnchanged(['createdAt', 'createdBy']);
+      allow delete: if isAdmin();
     }
 
     /* ---------------- COMPONENTS ---------------- */
     match /components/{componentId} {
       allow read: if isActive();
-      allow create, update, delete: if isStaff();
+
+      allow create: if isFaculty() && isValidComponent(request.resource.data);
+
+      // Docentes/Admin podem editar o componente completo; alunos (operadores)
+      // só atualizam campos de estoque em movimentações ou retirada/devolução de kits.
+      allow update: if isValidComponent(request.resource.data)
+        && areImmutableFieldsUnchanged(['createdAt', 'createdBy'])
+        && (
+          isFaculty()
+          || (isOperator()
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['quantity', 'critical', 'updatedAt'])
+              && request.resource.data.critical == (request.resource.data.quantity <= resource.data.minQuantity))
+        );
+
+      allow delete: if isFaculty();
     }
 
     /* ---------------- STOCK MOVEMENTS (trilha de auditoria imutável) ---------------- */
     match /stockMovements/{movementId} {
-      allow read: if isActive();
-      allow create: if isStaff() && request.resource.data.userId == request.auth.uid;
+      // Visitantes não podem ler o histórico de movimentações dos usuários.
+      allow read: if isOperator();
+      allow create: if isOperator() && isValidStockMovement(request.resource.data);
       allow update: if false;
       allow delete: if isAdmin();
     }
@@ -75,24 +482,41 @@ service cloud.firestore {
     /* ---------------- TOOLS ---------------- */
     match /tools/{toolId} {
       allow read: if isActive();
-      allow create, delete: if isStaff();
-      // Um equipamento emprestado só pode ser alterado pelo responsável pelo
-      // empréstimo ou por um administrador (inclusive para a devolução).
-      allow update: if isAdmin()
-        || (isStaff()
-            && (resource.data.status != 'EMPRESTADA'
-                || resource.data.currentLoan.userId == request.auth.uid));
+
+      allow create: if isFaculty()
+        && isValidTool(request.resource.data)
+        && request.resource.data.status in ['DISPONIVEL', 'MANUTENCAO', 'INDISPONIVEL']
+        && request.resource.data.currentLoan == null;
+
+      // Docentes/Admin gerenciam metadados, status operacionais e devoluções de terceiros;
+      // alunos (operadores) apenas retiram itens disponíveis para si ou devolvem o próprio empréstimo.
+      allow update: if isValidTool(request.resource.data)
+        && areImmutableFieldsUnchanged(['createdAt', 'createdBy'])
+        && (
+          isFaculty()
+          || (isOperator() && isOperatorItemLoanTransition())
+        );
+
+      allow delete: if isFaculty() && resource.data.status != 'EMPRESTADA';
     }
 
     /* ---------------- TOOL LOANS ---------------- */
     match /toolLoans/{loanId} {
-      allow read: if isActive();
+      allow read: if isOperator() || (isActive() && resource.data.userId == request.auth.uid);
 
-      allow create: if isStaff()
-          && request.resource.data.userId == request.auth.uid;
+      allow create: if isOperator()
+        && isValidToolLoan(request.resource.data)
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.returnedAt == null;
 
-      allow update: if isAdmin()
-        || (isStaff() && resource.data.userId == request.auth.uid);
+      allow update: if (isFaculty() || (isOperator() && resource.data.userId == request.auth.uid))
+        && isValidToolLoan(request.resource.data)
+        && resource.data.returnedAt == null
+        && request.resource.data.returnedAt != null
+        && (!('returnedByUid' in request.resource.data)
+            || request.resource.data.returnedByUid == null
+            || request.resource.data.returnedByUid == request.auth.uid)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['returnedAt', 'returnedByUid', 'returnedByName']);
 
       allow delete: if isAdmin();
     }
@@ -100,24 +524,41 @@ service cloud.firestore {
     /* ---------------- MICROCONTROLLERS ---------------- */
     match /microcontrollers/{microcontrollerId} {
       allow read: if isActive();
-      allow create, delete: if isStaff();
-      // Uma placa emprestada só pode ser alterada pelo responsável pelo
-      // empréstimo ou por um administrador (inclusive para a devolução).
-      allow update: if isAdmin()
-        || (isStaff()
-            && (resource.data.status != 'EMPRESTADA'
-                || resource.data.currentLoan.userId == request.auth.uid));
+
+      allow create: if isFaculty()
+        && isValidMicrocontroller(request.resource.data)
+        && request.resource.data.status in ['DISPONIVEL', 'MANUTENCAO', 'INDISPONIVEL']
+        && request.resource.data.currentLoan == null;
+
+      // Docentes/Admin gerenciam metadados, status operacionais e devoluções de terceiros;
+      // alunos (operadores) apenas retiram placas disponíveis para si ou devolvem o próprio empréstimo.
+      allow update: if isValidMicrocontroller(request.resource.data)
+        && areImmutableFieldsUnchanged(['createdAt', 'createdBy'])
+        && (
+          isFaculty()
+          || (isOperator() && isOperatorItemLoanTransition())
+        );
+
+      allow delete: if isFaculty() && resource.data.status != 'EMPRESTADA';
     }
 
     /* ---------------- MICROCONTROLLER LOANS ---------------- */
     match /microcontrollerLoans/{loanId} {
-      allow read: if isActive();
+      allow read: if isOperator() || (isActive() && resource.data.userId == request.auth.uid);
 
-      allow create: if isStaff()
-          && request.resource.data.userId == request.auth.uid;
+      allow create: if isOperator()
+        && isValidMicrocontrollerLoan(request.resource.data)
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.returnedAt == null;
 
-      allow update: if isAdmin()
-        || (isStaff() && resource.data.userId == request.auth.uid);
+      allow update: if (isFaculty() || (isOperator() && resource.data.userId == request.auth.uid))
+        && isValidMicrocontrollerLoan(request.resource.data)
+        && resource.data.returnedAt == null
+        && request.resource.data.returnedAt != null
+        && (!('returnedByUid' in request.resource.data)
+            || request.resource.data.returnedByUid == null
+            || request.resource.data.returnedByUid == request.auth.uid)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['returnedAt', 'returnedByUid', 'returnedByName']);
 
       allow delete: if isAdmin();
     }
@@ -125,20 +566,44 @@ service cloud.firestore {
     /* ---------------- KITS ---------------- */
     match /kits/{kitId} {
       allow read: if isActive();
-      allow create, update, delete: if isStaff();
+      allow create: if isFaculty() && isValidKit(request.resource.data);
+      allow update: if isFaculty()
+        && isValidKit(request.resource.data)
+        && areImmutableFieldsUnchanged(['createdAt', 'createdBy']);
+      allow delete: if isFaculty();
     }
 
     /* ---------------- KIT LOANS ---------------- */
     match /kitLoans/{loanId} {
-      allow read: if isActive();
+      allow read: if isOperator() || (isActive() && resource.data.userId == request.auth.uid);
 
-      allow create: if isStaff()
-          && request.resource.data.userId == request.auth.uid;
+      allow create: if isOperator()
+        && isValidKitLoan(request.resource.data)
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.status == 'ATIVO'
+        && request.resource.data.returnedAt == null
+        && !('userEmail' in request.resource.data);
 
-      allow update: if isAdmin()
-        || (isStaff() && resource.data.userId == request.auth.uid);
+      allow update: if (isFaculty() || (isOperator() && resource.data.userId == request.auth.uid))
+        && isValidKitLoan(request.resource.data)
+        && resource.data.status == 'ATIVO'
+        && resource.data.returnedAt == null
+        && request.resource.data.status == 'DEVOLVIDO'
+        && request.resource.data.returnedAt != null
+        && (!('returnedByUid' in request.resource.data)
+            || request.resource.data.returnedByUid == null
+            || request.resource.data.returnedByUid == request.auth.uid)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'status', 'returnedAt', 'returnedByUid', 'returnedByName',
+          'returnedItems', 'hasLoss', 'totalLostCount', 'returnNotes'
+        ]);
 
       allow delete: if isAdmin();
+    }
+
+    /* ---------------- BLOQUEIO PADRÃO (DEFAULT DENY) ---------------- */
+    match /{document=**} {
+      allow read, write: if false;
     }
   }
 }

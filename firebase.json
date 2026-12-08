@@ -3,16 +3,30 @@
     "public": ".",
     "ignore": [
       "firebase.json",
+      "vercel.json",
       "**/.*",
       "**/node_modules/**",
+      "tests/**",
+      "api/**",
       "firestore.rules",
       "firestore.indexes.json",
-      "README.md"
+      "README.md",
+      "CONTEXT.md",
+      "AGENTS.md"
     ],
     "cleanUrls": true
   },
   "firestore": {
     "rules": "firestore.rules",
     "indexes": "firestore.indexes.json"
+  },
+  "emulators": {
+    "auth": {
+      "port": 9099
+    },
+    "firestore": {
+      "port": 8080
+    },
+    "singleProjectMode": true
   }
 }

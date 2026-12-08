@@ -188,7 +188,7 @@ async function onCreateType(e) {
 }
 
 async function onDeleteType(typeId) {
-  if (!confirm("Excluir este tipo de componente? Componentes já cadastrados com este tipo não serão afetados, mas o tipo não poderá mais ser selecionado.")) return;
+  if (!confirm("Excluir este tipo de componente? A exclusão só é permitida caso nenhum componente cadastrado esteja utilizando este tipo.")) return;
   try {
     await deleteComponentType(typeId);
     showSuccess("Tipo excluído.");

@@ -1,5 +1,5 @@
 // js/nav.js
-import { logout } from "./auth-guard.js";
+import { logout, consumeFlashError } from "./auth-guard.js";
 import { escapeHtml, formatDate, showSuccess, showError } from "./utils.js";
 import { getMyActiveLoans, returnLoan, returnMicrocontrollerLoan, returnKitLoan } from "./data.js";
 
@@ -9,27 +9,32 @@ const NAV_ITEMS = [
   { key: "components", href: "components.html", label: "Componentes", icon: "bi-cpu" },
   { key: "microcontrollers", href: "microcontrollers.html", label: "Microcontroladores", icon: "bi-motherboard" },
   { key: "tools", href: "tools.html", label: "Equipamentos e Ferramentas", icon: "bi-tools" },
-  { key: "movements", href: "movements.html", label: "Movimentações", icon: "bi-clock-history" },
+  { key: "movements", href: "movements.html", label: "Movimentações", icon: "bi-clock-history", operatorOnly: true },
 ];
 
 const ADMIN_ITEM = { key: "admin", href: "admin-types.html", label: "Administração", icon: "bi-gear" };
 
 /**
- * Monta a casca da aplicação (sidebar + topbar) dentro do elemento #app-shell
+ * Monta a casca da aplicação (sidebar responsiva offcanvas-md + topbar) dentro de #app-shell
  * e move o conteúdo original da página para dentro de <main>.
  */
 export function renderLayout(user, activePageKey) {
   const shell = document.getElementById("app-shell");
   if (!shell) return;
 
+  const isVisitor = user.role === "VISITANTE";
   const existingContent = shell.innerHTML;
 
-  const navLinks = NAV_ITEMS.map(
-    (item) => `
+  const visibleNavItems = NAV_ITEMS.filter((item) => !(item.operatorOnly && isVisitor));
+
+  const navLinks = visibleNavItems
+    .map(
+      (item) => `
       <a href="${item.href}" class="nav-link ${item.key === activePageKey ? "active" : ""}">
         <i class="bi ${item.icon}"></i> ${item.label}
       </a>`
-  ).join("");
+    )
+    .join("");
 
   const adminLink =
     user.role === "ADMIN"
@@ -38,17 +43,44 @@ export function renderLayout(user, activePageKey) {
         }"><i class="bi ${ADMIN_ITEM.icon}"></i> ${ADMIN_ITEM.label}</a>`
       : "";
 
+  const topbarRightAction = isVisitor
+    ? `<span class="badge bg-secondary-subtle text-body border ms-auto py-2 px-2 d-flex align-items-center gap-1" title="Peça a um administrador para liberar seu perfil de Aluno ou Docente">
+         <i class="bi bi-eye text-secondary"></i>
+         <span class="d-none d-sm-inline">Modo Consulta (Visitante)</span>
+         <span class="d-inline d-sm-none">Visitante</span>
+       </span>`
+    : `<!-- Botão Meus Empréstimos -->
+       <button id="my-loans-btn" class="btn btn-sm btn-outline-primary ms-auto d-flex align-items-center gap-2" title="Ver meus itens emprestados">
+         <i class="bi bi-person-workspace"></i>
+         <span class="d-none d-sm-inline">Meus Empréstimos</span>
+         <span id="my-loans-badge" class="badge bg-primary rounded-pill d-none" style="font-size: 0.7rem;">0</span>
+       </button>`;
+
   shell.innerHTML = `
-    <div class="d-flex vh-100">
-      <aside class="labtrack-sidebar d-flex flex-column p-3">
+    <div class="d-flex vh-100 overflow-hidden">
+      <aside
+        class="offcanvas-md offcanvas-start labtrack-sidebar d-flex flex-column p-3"
+        tabindex="-1"
+        id="labtrack-sidebar-offcanvas"
+        aria-labelledby="labtrack-sidebar-label"
+      >
         <!-- Cabeçalho Superior da Sidebar -->
         <div class="px-1 pb-3 mb-2 border-bottom">
           <div class="d-flex align-items-center justify-content-between mb-1">
             <div class="d-flex align-items-center gap-2">
               <i class="bi bi-cpu-fill text-primary fs-4"></i>
-              <span class="fw-bold fs-5 tracking-wide">LabTrack</span>
+              <span class="fw-bold fs-5 tracking-wide" id="labtrack-sidebar-label">LabTrack</span>
             </div>
-            <span class="badge bg-primary-subtle text-primary border border-primary-subtle rounded-pill" style="font-size: 0.65rem;">v1.9</span>
+            <div class="d-flex align-items-center gap-2">
+              <span class="badge bg-primary-subtle text-primary border border-primary-subtle rounded-pill" style="font-size: 0.65rem;">v2.0</span>
+              <button
+                type="button"
+                class="btn-close d-md-none"
+                data-bs-dismiss="offcanvas"
+                data-bs-target="#labtrack-sidebar-offcanvas"
+                aria-label="Fechar menu"
+              ></button>
+            </div>
           </div>
           <div class="mt-2 ps-1">
             <p class="small fw-semibold mb-0 text-body" style="font-size: 0.85rem;">Gabriel Piske</p>
@@ -56,14 +88,14 @@ export function renderLayout(user, activePageKey) {
           </div>
         </div>
 
-        <nav class="nav flex-column gap-1 flex-grow-1">
+        <nav class="nav flex-column gap-1 flex-grow-1 overflow-auto">
           ${navLinks}
           ${adminLink}
         </nav>
 
         <!-- Rodapé do Usuário Logado -->
         <div class="border-top pt-3 mt-3">
-          <p class="small text-body-secondary mb-1 px-1">${escapeHtml(user.name)}</p>
+          <p class="small text-body-secondary mb-1 px-1 text-truncate" title="${escapeHtml(user.name)}">${escapeHtml(user.name)}</p>
           <p class="small text-body-secondary mb-2 px-1">${roleLabel(user.role)}</p>
           <button id="logout-btn" class="btn btn-sm btn-outline-secondary w-100">
             <i class="bi bi-box-arrow-right"></i> Sair
@@ -72,7 +104,18 @@ export function renderLayout(user, activePageKey) {
       </aside>
 
       <div class="flex-grow-1 d-flex flex-column overflow-hidden">
-        <header class="labtrack-topbar d-flex align-items-center px-3 gap-3">
+        <header class="labtrack-topbar d-flex align-items-center px-3 gap-2 gap-md-3">
+          <button
+            class="btn btn-sm btn-outline-secondary d-md-none"
+            type="button"
+            data-bs-toggle="offcanvas"
+            data-bs-target="#labtrack-sidebar-offcanvas"
+            aria-controls="labtrack-sidebar-offcanvas"
+            aria-label="Abrir menu de navegação"
+          >
+            <i class="bi bi-list fs-5 lh-1"></i>
+          </button>
+
           <form id="global-search-form" class="flex-grow-1" style="max-width: 420px;">
             <div class="input-group input-group-sm">
               <span class="input-group-text bg-transparent border-end-0"><i class="bi bi-search"></i></span>
@@ -80,24 +123,19 @@ export function renderLayout(user, activePageKey) {
                 id="global-search-input"
                 type="search"
                 class="form-control border-start-0"
-                placeholder="Buscar: resistor 10k, led vermelho, multímetro..."
+                placeholder="Buscar: resistor 10k, led, multímetro..."
               />
             </div>
           </form>
 
-          <!-- Botão Meus Empréstimos -->
-          <button id="my-loans-btn" class="btn btn-sm btn-outline-primary ms-auto d-flex align-items-center gap-2" title="Ver meus itens emprestados">
-            <i class="bi bi-person-workspace"></i>
-            <span class="d-none d-sm-inline">Meus Empréstimos</span>
-            <span id="my-loans-badge" class="badge bg-primary rounded-pill d-none" style="font-size: 0.7rem;">0</span>
-          </button>
+          ${topbarRightAction}
 
           <button id="theme-toggle-btn" class="btn btn-sm btn-outline-secondary" title="Alternar tema">
             <i class="bi bi-moon-stars"></i>
           </button>
         </header>
 
-        <main class="flex-grow-1 overflow-auto p-4">
+        <main class="flex-grow-1 overflow-auto p-3 p-md-4">
           ${existingContent}
         </main>
       </div>
@@ -140,8 +178,16 @@ export function renderLayout(user, activePageKey) {
   themeBtn.addEventListener("click", toggleTheme);
   updateThemeIcon(themeBtn);
 
-  // Inicializar Meus Empréstimos
-  setupMyLoans(user);
+  // Exibir eventual mensagem de redirecionamento de permissão sem alert() bloqueante
+  const flashMsg = consumeFlashError();
+  if (flashMsg) {
+    setTimeout(() => showError(flashMsg), 100);
+  }
+
+  // Inicializar Meus Empréstimos para perfis operacionais
+  if (!isVisitor) {
+    setupMyLoans(user);
+  }
 }
 
 function roleLabel(role) {
@@ -182,7 +228,7 @@ async function setupMyLoans(user) {
 
   async function refreshLoansList() {
     try {
-      const items = await getMyActiveLoans(user.uid);
+      const items = await getMyActiveLoans(user.uid, user.role);
       const count = items.length;
 
       if (count > 0) {
@@ -200,7 +246,7 @@ async function setupMyLoans(user) {
         myLoansBody.innerHTML = `
           <div class="text-center py-4 text-body-secondary">
             <i class="bi bi-check2-circle fs-3 text-success d-block mb-2"></i>
-            <p class="mb-0 fw-medium">Você não possui nenhum equipamento ou placa emprestada no momento.</p>
+            <p class="mb-0 fw-medium">Você não possui nenhum equipamento, placa ou kit emprestado no momento.</p>
           </div>`;
         return;
       }
@@ -211,9 +257,9 @@ async function setupMyLoans(user) {
           ${items
             .map(
               (item) => `
-            <div class="list-group-item d-flex justify-content-between align-items-center p-3 rounded-3 border">
+            <div class="list-group-item d-flex justify-content-between align-items-center gap-2 p-3 rounded-3 border">
               <div>
-                <div class="d-flex align-items-center gap-2 mb-1">
+                <div class="d-flex align-items-center gap-2 mb-1 flex-wrap">
                   <i class="bi ${item.icon} text-primary"></i>
                   <span class="fw-semibold">${escapeHtml(item.name)}</span>
                   <span class="badge bg-secondary-subtle text-body border" style="font-size: 0.7rem;">${escapeHtml(item.typeLabel)}</span>
@@ -229,11 +275,11 @@ async function setupMyLoans(user) {
               </div>
               <div>
                 <button
-                  class="btn btn-sm btn-outline-primary return-my-loan-btn"
+                  class="btn btn-sm btn-outline-primary return-my-loan-btn text-nowrap"
                   data-type="${item.type}"
                   data-id="${item.id}"
                   data-loan-id="${item.loanId}"
-                  title="Devolver este item ao laboratório"
+                  title="Devolver este item ao laboratório (100%)"
                 >
                   <i class="bi bi-box-arrow-in-left me-1"></i> Devolver
                 </button>
@@ -241,7 +287,10 @@ async function setupMyLoans(user) {
             </div>`
             )
             .join("")}
-        </div>`;
+        </div>
+        <p class="text-body-secondary mt-3 mb-0" style="font-size: 0.75rem;">
+          <i class="bi bi-info-circle me-1"></i> Para informar baixa/avaria de componentes de um Kit de Aula, acesse a página <a href="kits.html">Kits de Aulas</a>.
+        </p>`;
 
       myLoansBody.querySelectorAll(".return-my-loan-btn").forEach((btn) => {
         btn.addEventListener("click", async () => {
@@ -254,11 +303,11 @@ async function setupMyLoans(user) {
 
           try {
             if (type === "KIT") {
-              await returnKitLoan(loanId);
+              await returnKitLoan(loanId, user);
             } else if (type === "TOOL") {
-              await returnLoan(id, loanId);
+              await returnLoan(id, loanId, user);
             } else {
-              await returnMicrocontrollerLoan(id, loanId);
+              await returnMicrocontrollerLoan(id, loanId, user);
             }
             showSuccess("Item/Kit devolvido com sucesso!");
             await refreshLoansList();
@@ -296,4 +345,3 @@ document.addEventListener("hidden.bs.modal", () => {
     document.body.style.removeProperty("padding-right");
   }
 });
-

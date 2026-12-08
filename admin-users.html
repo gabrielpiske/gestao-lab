@@ -26,11 +26,11 @@
       </div>
 
       <p class="small text-body-secondary mb-4">
-        Novos usuários também podem se cadastrar sozinhos pela tela de login (com acesso apenas de consulta) — use esta
-        tela para liberar o papel de Docente ou promover a Administrador.
+        Novos usuários também podem se cadastrar sozinhos pela tela de login (com acesso inicial de Visitante) — use esta
+        tela para liberar o papel de Aluno, Docente ou promover a Administrador.
       </p>
 
-      <div class="lt-card">
+      <div class="lt-card table-responsive">
         <table class="table table-sm mb-0 align-middle">
           <thead>
             <tr class="small text-body-secondary">
@@ -73,6 +73,7 @@
             <div class="mb-2">
               <label class="form-label small text-body-secondary">Papel</label>
               <select id="new-user-role" class="form-select">
+                <option value="ALUNO">Aluno</option>
                 <option value="DOCENTE">Docente</option>
                 <option value="ADMIN">Administrador</option>
                 <option value="VISITANTE">Visitante</option>

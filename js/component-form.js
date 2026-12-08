@@ -7,22 +7,36 @@ import {
   getComponent,
   createComponent,
   updateComponent,
+  deleteComponent,
   listMovementsByComponent,
   registerMovement,
 } from "./data.js";
-import { escapeHtml, getQueryParam, showSuccess, showError, timeAgo, STOCK_MOVEMENT_REASONS } from "./utils.js";
-
-const user = await requireAuth({ requireWrite: true });
-renderLayout(user, "components");
+import {
+  escapeHtml,
+  getQueryParam,
+  showSuccess,
+  showError,
+  timeAgo,
+  STOCK_MOVEMENT_REASONS,
+} from "./utils.js";
 
 const componentId = getQueryParam("id");
 const isEditing = !!componentId;
+
+// Criar novo componente exige perfil Docente ou Admin; abrir componente existente permite leitura (inclusive Visitante/Aluno)
+const user = await requireAuth(isEditing ? {} : { requireFaculty: true });
+renderLayout(user, "components");
+
+const isFaculty = ["ADMIN", "DOCENTE"].includes(user.role);
+const canMoveStock = ["ADMIN", "DOCENTE", "ALUNO"].includes(user.role);
 
 const typeSelect = document.getElementById("component-type-select");
 const attributesContainer = document.getElementById("attributes-container");
 const form = document.getElementById("component-form");
 const formError = document.getElementById("form-error");
 const submitBtn = document.getElementById("submit-btn");
+const cancelBtn = document.getElementById("cancel-btn");
+const deleteBtn = document.getElementById("delete-component-btn");
 
 let componentTypes = [];
 let selectedType = null;
@@ -37,17 +51,40 @@ async function init() {
     componentTypes.map((t) => `<option value="${t.id}">${escapeHtml(t.name)}</option>`).join("");
 
   if (isEditing) {
-    document.getElementById("page-title").textContent = "Editar componente";
-    submitBtn.textContent = "Salvar alterações";
-    document.getElementById("stock-section").classList.remove("d-none");
-    setupMovementReasonOptions();
     await loadExistingComponent();
-    await loadMovements();
+    if (!existingComponent) return;
+
+    if (isFaculty) {
+      document.getElementById("page-title").textContent = "Editar componente";
+      submitBtn.textContent = "Salvar alterações";
+      deleteBtn?.classList.remove("d-none");
+      deleteBtn?.addEventListener("click", onDeleteComponent);
+    } else {
+      document.getElementById("page-title").innerHTML =
+        `Detalhes do componente <span class="badge bg-secondary-subtle text-body border ms-2 fw-normal" style="font-size: 0.75rem;">Somente leitura</span>`;
+      applyReadOnlyForm();
+    }
+
+    if (canMoveStock) {
+      document.getElementById("stock-section").classList.remove("d-none");
+      setupMovementReasonOptions();
+      await loadMovements();
+      document.getElementById("movement-form").addEventListener("submit", onRegisterMovement);
+    }
   }
 
-  typeSelect.addEventListener("change", onTypeChange);
-  form.addEventListener("submit", onSubmit);
-  document.getElementById("movement-form").addEventListener("submit", onRegisterMovement);
+  if (isFaculty) {
+    typeSelect.addEventListener("change", onTypeChange);
+    form.addEventListener("submit", onSubmit);
+  }
+}
+
+function applyReadOnlyForm() {
+  form.querySelectorAll("input, select, textarea").forEach((el) => {
+    el.disabled = true;
+  });
+  submitBtn?.classList.add("d-none");
+  if (cancelBtn) cancelBtn.textContent = "Voltar";
 }
 
 async function loadExistingComponent() {
@@ -75,7 +112,7 @@ async function loadExistingComponent() {
 
   for (const [attrId, value] of Object.entries(existingComponent.attributes || {})) {
     const field = document.getElementById(`attr-${attrId}`);
-    if (field) field.value = value;
+    if (field) field.value = String(value);
   }
 }
 
@@ -104,7 +141,7 @@ function renderAttributeFields() {
           .map((o) => `<option value="${o.id}">${escapeHtml(o.label)}</option>`)
           .join("");
         return `
-          <div class="col-6">
+          <div class="col-12 col-sm-6">
             <label class="form-label small text-body-secondary">${label}</label>
             <select id="attr-${attr.id}" class="form-select" ${attr.required ? "required" : ""}>
               <option value="">Selecione...</option>
@@ -115,7 +152,7 @@ function renderAttributeFields() {
 
       if (attr.dataType === "BOOLEAN") {
         return `
-          <div class="col-6">
+          <div class="col-12 col-sm-6">
             <label class="form-label small text-body-secondary">${label}</label>
             <select id="attr-${attr.id}" class="form-select" ${attr.required ? "required" : ""}>
               <option value="">Selecione...</option>
@@ -126,7 +163,7 @@ function renderAttributeFields() {
       }
 
       return `
-        <div class="col-6">
+        <div class="col-12 col-sm-6">
           <label class="form-label small text-body-secondary">${label}</label>
           <input id="attr-${attr.id}" type="${attr.dataType === "NUMBER" ? "number" : "text"}"
                  class="form-control" ${attr.required ? "required" : ""}>
@@ -137,6 +174,7 @@ function renderAttributeFields() {
 
 async function onSubmit(e) {
   e.preventDefault();
+  if (!isFaculty) return;
   formError.classList.add("d-none");
 
   const typeId = typeSelect.value;
@@ -194,12 +232,29 @@ async function onSubmit(e) {
   }
 }
 
+async function onDeleteComponent() {
+  if (!isFaculty || !isEditing) return;
+  const label = existingComponent?.componentTypeName || "este componente";
+  if (!confirm(`Tem certeza que deseja excluir permanentemente "${label}"?`)) return;
+
+  deleteBtn.disabled = true;
+  try {
+    await deleteComponent(componentId);
+    showSuccess("Componente excluído com sucesso.");
+    window.location.href = "components.html";
+  } catch (err) {
+    console.error("Erro ao excluir componente:", err);
+    showFormError(err.message || "Não foi possível excluir o componente.");
+    deleteBtn.disabled = false;
+  }
+}
+
 function showFormError(message) {
   formError.textContent = message;
   formError.classList.remove("d-none");
 }
 
-/* ---------------- Movimentação de estoque (somente ao editar) ---------------- */
+/* ---------------- Movimentação de estoque (somente ao editar/visualizar) ---------------- */
 
 function setupMovementReasonOptions() {
   const select = document.getElementById("movement-reason");
