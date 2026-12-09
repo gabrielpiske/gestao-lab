@@ -43,17 +43,19 @@ export function renderLayout(user, activePageKey) {
         }"><i class="bi ${ADMIN_ITEM.icon}"></i> ${ADMIN_ITEM.label}</a>`
       : "";
 
+  const userInitials = getInitials(user.name);
+
   const topbarRightAction = isVisitor
-    ? `<span class="badge bg-secondary-subtle text-body border ms-auto py-2 px-2 d-flex align-items-center gap-1" title="Peça a um administrador para liberar seu perfil de Aluno ou Docente">
-         <i class="bi bi-eye text-secondary"></i>
-         <span class="d-none d-sm-inline">Modo Consulta (Visitante)</span>
+    ? `<span class="small text-body-secondary ms-auto d-flex align-items-center gap-2 px-2 py-1 border rounded-2" title="Peça a um administrador para liberar seu perfil de Aluno ou Docente">
+         <i class="bi bi-eye"></i>
+         <span class="d-none d-sm-inline">Modo consulta (Visitante)</span>
          <span class="d-inline d-sm-none">Visitante</span>
        </span>`
     : `<!-- Botão Meus Empréstimos -->
        <button id="my-loans-btn" class="btn btn-sm btn-outline-primary ms-auto d-flex align-items-center gap-2" title="Ver meus itens emprestados">
          <i class="bi bi-person-workspace"></i>
          <span class="d-none d-sm-inline">Meus Empréstimos</span>
-         <span id="my-loans-badge" class="badge bg-primary rounded-pill d-none" style="font-size: 0.7rem;">0</span>
+         <span id="my-loans-badge" class="badge bg-primary rounded-pill d-none">0</span>
        </button>`;
 
   shell.innerHTML = `
@@ -65,46 +67,47 @@ export function renderLayout(user, activePageKey) {
         aria-labelledby="labtrack-sidebar-label"
       >
         <!-- Cabeçalho Superior da Sidebar -->
-        <div class="px-1 pb-3 mb-2 border-bottom">
-          <div class="d-flex align-items-center justify-content-between mb-1">
+        <div class="lt-sidebar-brand">
+          <div class="d-flex align-items-center justify-content-between gap-2">
             <div class="d-flex align-items-center gap-2">
-              <i class="bi bi-cpu-fill text-primary fs-4"></i>
-              <span class="fw-bold fs-5 tracking-wide" id="labtrack-sidebar-label">LabTrack</span>
+              <span class="lt-brand-mark" aria-hidden="true">
+                <i class="bi bi-cpu-fill"></i>
+              </span>
+              <span class="lt-brand-name" id="labtrack-sidebar-label">LabTrack</span>
             </div>
-            <div class="d-flex align-items-center gap-2">
-              <span class="badge bg-primary-subtle text-primary border border-primary-subtle rounded-pill" style="font-size: 0.65rem;">v2.0</span>
-              <button
-                type="button"
-                class="btn-close d-md-none"
-                data-bs-dismiss="offcanvas"
-                data-bs-target="#labtrack-sidebar-offcanvas"
-                aria-label="Fechar menu"
-              ></button>
-            </div>
+            <button
+              type="button"
+              class="btn-close d-md-none"
+              data-bs-dismiss="offcanvas"
+              data-bs-target="#labtrack-sidebar-offcanvas"
+              aria-label="Fechar menu"
+            ></button>
           </div>
-          <div class="mt-2 ps-1">
-            <p class="small fw-semibold mb-0 text-body" style="font-size: 0.85rem;">Gabriel Piske</p>
-            <p class="text-body-secondary mb-0" style="font-size: 0.75rem;"><i class="bi bi-mortarboard-fill me-1"></i>Docente SENAI</p>
-          </div>
+          <p class="lt-brand-subtitle mb-0">Laboratório Didático · SENAI</p>
         </div>
 
-        <nav class="nav flex-column gap-1 flex-grow-1 overflow-auto">
+        <nav class="nav flex-column gap-1 flex-grow-1 overflow-auto" aria-label="Navegação principal">
           ${navLinks}
           ${adminLink}
         </nav>
 
         <!-- Rodapé do Usuário Logado -->
-        <div class="border-top pt-3 mt-3">
-          <p class="small text-body-secondary mb-1 px-1 text-truncate" title="${escapeHtml(user.name)}">${escapeHtml(user.name)}</p>
-          <p class="small text-body-secondary mb-2 px-1">${roleLabel(user.role)}</p>
-          <button id="logout-btn" class="btn btn-sm btn-outline-secondary w-100">
+        <div class="lt-sidebar-footer">
+          <div class="d-flex align-items-center gap-2 mb-3 px-1">
+            <span class="lt-user-avatar" aria-hidden="true">${escapeHtml(userInitials)}</span>
+            <div class="min-w-0 flex-grow-1">
+              <p class="small fw-semibold mb-0 text-truncate" title="${escapeHtml(user.name)}">${escapeHtml(user.name)}</p>
+              <p class="small text-body-secondary mb-0">${roleLabel(user.role)}</p>
+            </div>
+          </div>
+          <button id="logout-btn" class="btn btn-sm btn-outline-secondary w-100 d-flex align-items-center justify-content-center gap-2">
             <i class="bi bi-box-arrow-right"></i> Sair
           </button>
         </div>
       </aside>
 
       <div class="flex-grow-1 d-flex flex-column overflow-hidden">
-        <header class="labtrack-topbar d-flex align-items-center px-3 gap-2 gap-md-3">
+        <header class="labtrack-topbar d-flex align-items-center px-3 px-md-4 gap-2 gap-md-3">
           <button
             class="btn btn-sm btn-outline-secondary d-md-none"
             type="button"
@@ -116,9 +119,9 @@ export function renderLayout(user, activePageKey) {
             <i class="bi bi-list fs-5 lh-1"></i>
           </button>
 
-          <form id="global-search-form" class="flex-grow-1" style="max-width: 420px;">
+          <form id="global-search-form" class="lt-search-bar flex-grow-1" style="max-width: 440px;">
             <div class="input-group input-group-sm">
-              <span class="input-group-text bg-transparent border-end-0"><i class="bi bi-search"></i></span>
+              <span class="input-group-text border-end-0"><i class="bi bi-search"></i></span>
               <input
                 id="global-search-input"
                 type="search"
@@ -130,7 +133,7 @@ export function renderLayout(user, activePageKey) {
 
           ${topbarRightAction}
 
-          <button id="theme-toggle-btn" class="btn btn-sm btn-outline-secondary" title="Alternar tema">
+          <button id="theme-toggle-btn" class="btn btn-sm btn-outline-secondary" title="Alternar tema" aria-label="Alternar tema claro ou escuro">
             <i class="bi bi-moon-stars"></i>
           </button>
         </header>
@@ -192,6 +195,16 @@ export function renderLayout(user, activePageKey) {
 
 function roleLabel(role) {
   return { ADMIN: "Administrador", DOCENTE: "Docente", VISITANTE: "Visitante", ALUNO: "Aluno" }[role] || role;
+}
+
+function getInitials(name) {
+  const parts = String(name || "")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (parts.length === 0) return "LT";
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
 }
 
 export function applyStoredTheme() {

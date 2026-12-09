@@ -10,6 +10,12 @@
         localStorage.getItem("labtrack_theme") || "dark",
       );
     </script>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap"
+      rel="stylesheet"
+    />
     <link
       href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css"
       rel="stylesheet"
@@ -22,12 +28,17 @@
   </head>
   <body>
     <div id="app-shell">
-      <div style="max-width: 1040px">
-        <h1 class="h5 mb-3">Dashboard</h1>
+      <div style="max-width: 1120px">
+        <div class="mb-4">
+          <h1 class="lt-page-title mb-1">Dashboard</h1>
+          <p class="small text-body-secondary mb-0">
+            Resumo operacional de estoque, empréstimos ativos e movimentações recentes.
+          </p>
+        </div>
 
         <!-- Alerta de Empréstimos em Atraso -->
         <div id="overdue-alert-container" class="mb-4 d-none">
-          <div class="alert alert-danger d-flex flex-wrap align-items-center justify-content-between p-3 border-danger-subtle rounded-3 mb-0 gap-2">
+          <div class="alert alert-danger d-flex flex-wrap align-items-center justify-content-between p-3 border-danger-subtle mb-0 gap-2">
             <div class="d-flex align-items-center gap-3">
               <i class="bi bi-exclamation-octagon-fill fs-3 text-danger"></i>
               <div>
@@ -44,7 +55,7 @@
         <div class="row g-3 mb-4 row-cols-2 row-cols-md-3 row-cols-lg-5">
           <div class="col">
             <div class="lt-stat-card">
-              <p class="small text-body-secondary mb-1">
+              <p class="lt-stat-label mb-1">
                 <i class="bi bi-exclamation-triangle text-danger"></i> Estoque crítico
               </p>
               <p class="lt-stat-value text-danger mb-0" id="stat-critical">—</p>
@@ -52,7 +63,7 @@
           </div>
           <div class="col">
             <div class="lt-stat-card">
-              <p class="small text-body-secondary mb-1">
+              <p class="lt-stat-label mb-1">
                 <i class="bi bi-motherboard text-primary"></i> Microcontroladores
               </p>
               <p class="lt-stat-value mb-0" id="stat-micro-borrowed">—</p>
@@ -60,24 +71,24 @@
           </div>
           <div class="col">
             <div class="lt-stat-card">
-              <p class="small text-body-secondary mb-1">
-                <i class="bi bi-tools"></i> Ferramentas
+              <p class="lt-stat-label mb-1">
+                <i class="bi bi-tools text-primary"></i> Ferramentas
               </p>
               <p class="lt-stat-value mb-0" id="stat-tools-borrowed">—</p>
             </div>
           </div>
           <div class="col">
             <div class="lt-stat-card">
-              <p class="small text-body-secondary mb-1">
-                <i class="bi bi-cpu"></i> Componentes
+              <p class="lt-stat-label mb-1">
+                <i class="bi bi-cpu text-primary"></i> Componentes
               </p>
               <p class="lt-stat-value mb-0" id="stat-components-total">—</p>
             </div>
           </div>
           <div class="col">
             <div class="lt-stat-card">
-              <p class="small text-body-secondary mb-1">
-                <i class="bi bi-activity"></i> Movimentações (7d)
+              <p class="lt-stat-label mb-1">
+                <i class="bi bi-activity text-primary"></i> Movimentações (7d)
               </p>
               <p class="lt-stat-value mb-0" id="stat-movements-7d">—</p>
             </div>
@@ -87,7 +98,7 @@
         <div class="row g-3">
           <div class="col-12 col-lg-4">
             <div class="lt-card p-3 h-100">
-              <p class="fw-medium small mb-3"><i class="bi bi-clock-history me-1 text-primary"></i> Empréstimos em Aberto</p>
+              <h2 class="lt-section-heading mb-3"><i class="bi bi-clock-history text-primary"></i> Empréstimos em aberto</h2>
               <div id="active-loans-list" class="d-flex flex-column gap-2">
                 <p class="text-body-secondary small">Carregando...</p>
               </div>
@@ -95,7 +106,7 @@
           </div>
           <div class="col-12 col-lg-4">
             <div class="lt-card p-3 h-100">
-              <p class="fw-medium small mb-3"><i class="bi bi-exclamation-triangle me-1 text-danger"></i> Estoque crítico</p>
+              <h2 class="lt-section-heading mb-3"><i class="bi bi-exclamation-triangle text-danger"></i> Estoque crítico</h2>
               <div id="critical-list" class="d-flex flex-column gap-2">
                 <p class="text-body-secondary small">Carregando...</p>
               </div>
@@ -103,7 +114,7 @@
           </div>
           <div class="col-12 col-lg-4">
             <div class="lt-card p-3 h-100">
-              <p class="fw-medium small mb-3"><i class="bi bi-activity me-1 text-success"></i> Últimas movimentações</p>
+              <h2 class="lt-section-heading mb-3"><i class="bi bi-activity text-success"></i> Últimas movimentações</h2>
               <div id="recent-movements-list" class="d-flex flex-column gap-2">
                 <p class="text-body-secondary small">Carregando...</p>
               </div>
