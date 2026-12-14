@@ -20,6 +20,9 @@ import {
   formatDateTime,
   TOOL_CONDITIONS,
   TOOL_STATUS_LABELS,
+  TOOL_CATEGORIES,
+  getToolCategoryLabel,
+  formatToolLocation,
 } from "./utils.js";
 
 const user = await requireAuth();
@@ -37,19 +40,39 @@ document.getElementById("tool-condition").innerHTML = TOOL_CONDITIONS.map(
   (c) => `<option value="${c.value}">${c.label}</option>`
 ).join("");
 
+const categoryOptionsHtml = TOOL_CATEGORIES.map(
+  (c) => `<option value="${c.value}">${escapeHtml(c.label)}</option>`
+).join("");
+document.getElementById("tool-category").innerHTML = categoryOptionsHtml;
+document.getElementById("filter-category").insertAdjacentHTML("beforeend", categoryOptionsHtml);
+
 const searchInput = document.getElementById("filter-search");
+const categoryFilterSelect = document.getElementById("filter-category");
 const statusSelect = document.getElementById("filter-status");
 const toolStatusSelect = document.getElementById("tool-status");
+const toolSaveCloseBtn = document.getElementById("tool-save-close-btn");
+const toolSubmitBtn = document.getElementById("tool-submit-btn");
+const toolForm = document.getElementById("tool-form");
 const grid = document.getElementById("tools-grid");
 
 let loanTargetToolId = null;
+let toolSaveMode = "NEXT";
 
 await loadTools();
 
 searchInput.addEventListener("input", debounce(loadTools, 250));
+categoryFilterSelect.addEventListener("change", loadTools);
 statusSelect.addEventListener("change", loadTools);
 document.getElementById("new-tool-btn").addEventListener("click", openNewToolModal);
-document.getElementById("tool-form").addEventListener("submit", onSaveTool);
+toolSaveCloseBtn?.addEventListener("click", () => {
+  toolSaveMode = "CLOSE";
+  toolForm.requestSubmit();
+});
+toolSubmitBtn?.addEventListener("click", () => {
+  const isEditing = !!document.getElementById("tool-id").value;
+  toolSaveMode = isEditing ? "CLOSE" : "NEXT";
+});
+toolForm.addEventListener("submit", onSaveTool);
 document.getElementById("loan-form").addEventListener("submit", onConfirmLoan);
 
 function resetOperationalStatusSelect(currentStatus = "DISPONIVEL") {
@@ -71,6 +94,7 @@ async function loadTools() {
   try {
     const tools = await listTools({
       status: statusSelect.value || undefined,
+      category: categoryFilterSelect.value || undefined,
       q: searchInput.value.trim() || undefined,
     });
 
@@ -105,7 +129,8 @@ async function loadTools() {
 function renderToolCard(tool) {
   const statusInfo = TOOL_STATUS_LABELS[tool.status] || { label: tool.status, badge: "secondary" };
   const conditionInfo = TOOL_CONDITIONS.find((c) => c.value === tool.condition)?.label || tool.condition || "Não informado";
-  const subtitle = [tool.manufacturer, tool.model].filter(Boolean).join(" ");
+  const categoryLabel = getToolCategoryLabel(tool.category);
+  const subtitle = [tool.manufacturer, tool.model].filter(Boolean).join(" · ");
 
   const loanInfo = tool.currentLoan
     ? `<div class="p-2 my-2 rounded bg-body-tertiary border border-subtle">
@@ -124,6 +149,11 @@ function renderToolCard(tool) {
     : "";
 
   const tags = [];
+  if (categoryLabel) {
+    tags.push(
+      `<span class="badge bg-primary-subtle text-primary border border-primary-subtle">${escapeHtml(categoryLabel)}</span>`
+    );
+  }
   if (tool.patrimonio) {
     tags.push(`<span class="badge bg-secondary-subtle text-body border">${escapeHtml(tool.patrimonio)}</span>`);
   }
@@ -132,7 +162,7 @@ function renderToolCard(tool) {
   );
   if (tool.location) {
     tags.push(
-      `<span class="badge bg-secondary-subtle text-body border"><i class="bi bi-geo-alt me-1"></i>${escapeHtml(tool.location)}</span>`
+      `<span class="lt-drawer-badge" style="font-size: 0.72rem; padding: 0.14rem 0.5rem;"><i class="bi bi-geo-alt-fill"></i>${escapeHtml(tool.location)}</span>`
     );
   }
 
@@ -209,10 +239,12 @@ function renderToolCard(tool) {
 }
 
 function openNewToolModal() {
-  document.getElementById("tool-form").reset();
+  toolForm.reset();
   document.getElementById("tool-id").value = "";
+  document.getElementById("tool-condition").value = "BOM";
   document.getElementById("tool-modal-title").textContent = "Nova ferramenta";
-  document.getElementById("tool-submit-btn").textContent = "Salvar ferramenta";
+  toolSaveCloseBtn?.classList.remove("d-none");
+  toolSubmitBtn.innerHTML = `<i class="bi bi-check2-circle me-1"></i> Salvar e cadastrar próxima`;
   document.getElementById("tool-form-error").classList.add("d-none");
   resetOperationalStatusSelect("DISPONIVEL");
   bootstrap.Modal.getOrCreateInstance(document.getElementById("tool-modal")).show();
@@ -227,18 +259,32 @@ async function onEditTool(id) {
     }
 
     document.getElementById("tool-id").value = id;
+    document.getElementById("tool-category").value = tool.category || "INSTRUMENTACAO";
     document.getElementById("tool-name").value = tool.name || "";
     document.getElementById("tool-patrimonio").value = tool.patrimonio || "";
     document.getElementById("tool-condition").value = tool.condition || "BOM";
     document.getElementById("tool-manufacturer").value = tool.manufacturer || "";
     document.getElementById("tool-model").value = tool.model || "";
     document.getElementById("tool-serial").value = tool.serialNumber || "";
-    document.getElementById("tool-location").value = tool.location || "";
+
+    if (tool.cabinet || tool.shelfOrDrawer) {
+      document.getElementById("tool-cabinet").value = tool.cabinet || "";
+      document.getElementById("tool-shelf").value = tool.shelfOrDrawer || "";
+    } else if (tool.location) {
+      const parts = tool.location.split("·").map((s) => s.trim());
+      document.getElementById("tool-cabinet").value = parts[0] || "";
+      document.getElementById("tool-shelf").value = parts.slice(1).join(" · ") || "";
+    } else {
+      document.getElementById("tool-cabinet").value = "";
+      document.getElementById("tool-shelf").value = "";
+    }
+
     document.getElementById("tool-notes").value = tool.notes || "";
     resetOperationalStatusSelect(tool.status);
 
     document.getElementById("tool-modal-title").textContent = "Editar ferramenta";
-    document.getElementById("tool-submit-btn").textContent = "Salvar alterações";
+    toolSaveCloseBtn?.classList.add("d-none");
+    toolSubmitBtn.textContent = "Salvar alterações";
     document.getElementById("tool-form-error").classList.add("d-none");
 
     bootstrap.Modal.getOrCreateInstance(document.getElementById("tool-modal")).show();
@@ -255,14 +301,21 @@ async function onSaveTool(e) {
   const id = document.getElementById("tool-id").value;
   const isEditing = !!id;
 
+  const cabinet = document.getElementById("tool-cabinet").value.trim() || null;
+  const shelfOrDrawer = document.getElementById("tool-shelf").value.trim() || null;
+  const formattedLoc = formatToolLocation({ cabinet, shelfOrDrawer }) || null;
+
   const data = {
+    category: document.getElementById("tool-category").value || "OUTROS",
     name: document.getElementById("tool-name").value.trim(),
     patrimonio: document.getElementById("tool-patrimonio").value.trim() || null,
     condition: document.getElementById("tool-condition").value,
     manufacturer: document.getElementById("tool-manufacturer").value.trim() || null,
     model: document.getElementById("tool-model").value.trim() || null,
     serialNumber: document.getElementById("tool-serial").value.trim() || null,
-    location: document.getElementById("tool-location").value.trim() || null,
+    cabinet,
+    shelfOrDrawer,
+    location: formattedLoc,
     notes: document.getElementById("tool-notes").value.trim() || null,
   };
 
@@ -270,19 +323,40 @@ async function onSaveTool(e) {
     data.status = toolStatusSelect.value;
   }
 
+  toolSubmitBtn.disabled = true;
+  if (toolSaveCloseBtn) toolSaveCloseBtn.disabled = true;
+
   try {
     if (isEditing) {
       await updateTool(id, data);
       showSuccess("Ferramenta atualizada com sucesso.");
-    } else {
-      await createTool(data);
-      showSuccess("Ferramenta cadastrada.");
+      bootstrap.Modal.getOrCreateInstance(document.getElementById("tool-modal")).hide();
+      await loadTools();
+      return;
     }
-    bootstrap.Modal.getOrCreateInstance(document.getElementById("tool-modal")).hide();
+
+    await createTool(data);
+    showSuccess(
+      `Ferramenta cadastrada: ${data.name}${data.patrimonio ? ` (${data.patrimonio})` : ""}`
+    );
     await loadTools();
+
+    if (toolSaveMode === "CLOSE") {
+      bootstrap.Modal.getOrCreateInstance(document.getElementById("tool-modal")).hide();
+      return;
+    }
+
+    // Modo contínuo: mantém Categoria, Nome, Marca, Modelo, Conservação e Localização; limpa Patrimônio e Nº de Série
+    document.getElementById("tool-patrimonio").value = "";
+    document.getElementById("tool-serial").value = "";
+    document.getElementById("tool-notes").value = "";
+    document.getElementById("tool-patrimonio").focus();
   } catch (err) {
     errorBox.textContent = err.message || "Não foi possível salvar a ferramenta.";
     errorBox.classList.remove("d-none");
+  } finally {
+    toolSubmitBtn.disabled = false;
+    if (toolSaveCloseBtn) toolSaveCloseBtn.disabled = false;
   }
 }
 

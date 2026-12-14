@@ -21,6 +21,7 @@ import {
   showError,
   debounce,
   normalizeSearch,
+  formatComponentDisplayName,
 } from "./utils.js";
 
 const user = await requireAuth();
@@ -151,6 +152,8 @@ addComponentBtn.addEventListener("click", () => {
     draftKitItems.push({
       componentId: comp.id,
       componentTypeName: comp.componentTypeName || "Componente",
+      componentName: comp.name || "",
+      location: comp.location || "",
       internalCode: comp.internalCode || "",
       quantity: qty,
     });
@@ -307,9 +310,10 @@ function populateComponentSelectOptions() {
     `<option value="">Selecione um componente...</option>` +
     allComponents
       .map((c) => {
-        const code = c.internalCode ? ` [${c.internalCode}]` : "";
-        const qtyInfo = ` (Disponível: ${c.quantity})`;
-        return `<option value="${c.id}">${escapeHtml(c.componentTypeName)}${escapeHtml(code)}${qtyInfo}</option>`;
+        const title = formatComponentDisplayName(c);
+        const loc = c.location ? ` [${c.location}]` : c.internalCode ? ` [${c.internalCode}]` : "";
+        const qtyInfo = ` (Disp.: ${c.quantity})`;
+        return `<option value="${escapeHtml(c.id)}">${escapeHtml(title)}${escapeHtml(loc)}${qtyInfo}</option>`;
       })
       .join("");
 }
@@ -326,7 +330,13 @@ function renderCatalog() {
         normalizeSearch(k.name).includes(q) ||
         normalizeSearch(k.targetClass).includes(q) ||
         normalizeSearch(k.description).includes(q) ||
-        (k.items && k.items.some((i) => normalizeSearch(i.componentTypeName).includes(q)))
+        (k.items &&
+          k.items.some(
+            (i) =>
+              normalizeSearch(i.componentTypeName).includes(q) ||
+              normalizeSearch(i.componentName).includes(q) ||
+              normalizeSearch(i.location).includes(q)
+          ))
     );
   }
 
@@ -354,18 +364,30 @@ function renderCatalog() {
           const hasEnough = currentQty >= item.quantity;
           if (!hasEnough) isAvailable = false;
 
+          const itemLabel = formatComponentDisplayName({
+            componentTypeName: comp?.componentTypeName || item.componentTypeName,
+            name: comp?.name || item.componentName,
+          });
+          const itemLoc = comp?.location || item.location || "";
+
           return `
-            <li class="d-flex justify-content-between align-items-center mb-1 pb-1 border-bottom border-light-subtle">
-              <span>
-                <i class="bi bi-cpu text-secondary me-1"></i>
-                ${escapeHtml(item.componentTypeName)}
-                ${item.internalCode ? `<small class="text-body-secondary">(${escapeHtml(item.internalCode)})</small>` : ""}
-              </span>
-              <span>
+            <li class="d-flex justify-content-between align-items-start gap-2 mb-1 pb-1 border-bottom border-light-subtle">
+              <div>
+                <div>
+                  <i class="bi bi-cpu text-secondary me-1"></i>
+                  <span class="fw-medium">${escapeHtml(itemLabel)}</span>
+                </div>
+                ${
+                  itemLoc
+                    ? `<span class="lt-drawer-badge mt-1" style="font-size: 0.7rem; padding: 0.12rem 0.45rem;"><i class="bi bi-inboxes-fill"></i> ${escapeHtml(itemLoc)}</span>`
+                    : ""
+                }
+              </div>
+              <span class="text-nowrap text-end">
                 <span class="badge ${hasEnough ? "bg-primary-subtle text-primary" : "bg-danger-subtle text-danger"}">
                   ${item.quantity} un.
                 </span>
-                <small class="text-body-secondary ms-1">(Estoque: ${currentQty})</small>
+                <small class="text-body-secondary d-block" style="font-size: 0.72rem;">Estoque: ${currentQty}</small>
               </span>
             </li>`;
         })
@@ -437,10 +459,22 @@ function openBorrowModal(kit) {
       const comp = compMap.get(item.componentId);
       const currentQty = comp ? comp.quantity : 0;
       const hasEnough = currentQty >= item.quantity;
+      const itemLabel = formatComponentDisplayName({
+        componentTypeName: comp?.componentTypeName || item.componentTypeName,
+        name: comp?.name || item.componentName,
+      });
+      const itemLoc = comp?.location || item.location || "";
       return `
-        <li class="d-flex justify-content-between align-items-center py-1 border-bottom">
-          <span>${escapeHtml(item.componentTypeName)} ${item.internalCode ? `(${escapeHtml(item.internalCode)})` : ""}</span>
-          <span>
+        <li class="d-flex justify-content-between align-items-center gap-2 py-1 border-bottom">
+          <div>
+            <div class="fw-medium">${escapeHtml(itemLabel)}</div>
+            ${
+              itemLoc
+                ? `<span class="lt-drawer-badge mt-1" style="font-size: 0.72rem; padding: 0.12rem 0.48rem;"><i class="bi bi-inboxes-fill"></i> ${escapeHtml(itemLoc)}</span>`
+                : ""
+            }
+          </div>
+          <span class="text-nowrap">
             <strong>${item.quantity} un.</strong>
             ${!hasEnough ? `<span class="badge bg-danger ms-1">Indisponível (Estoque: ${currentQty})</span>` : ""}
           </span>
@@ -579,14 +613,24 @@ async function openLossReturnModal(loanId) {
     lossReturnNotesInput.value = "";
     lossReturnError.classList.add("d-none");
 
+    const compMap = new Map(allComponents.map((c) => [c.id, c]));
     lossItemsTbody.innerHTML = (loan.items || [])
       .map((item) => {
+        const comp = compMap.get(item.componentId);
         const borrowedQty = Number(item.quantity || 1);
+        const itemLabel = formatComponentDisplayName({
+          componentTypeName: comp?.componentTypeName || item.componentTypeName,
+          name: comp?.name || item.componentName,
+        });
+        const itemLoc = comp?.location || item.location || "";
         return `
           <tr>
             <td class="ps-3 py-2 small">
-              <div class="fw-medium">${escapeHtml(item.componentTypeName)}</div>
-              ${item.internalCode ? `<div class="text-body-secondary" style="font-size: 0.75rem;">Cód: ${escapeHtml(item.internalCode)}</div>` : ""}
+              <div class="fw-medium">${escapeHtml(itemLabel)}</div>
+              <div class="d-flex flex-wrap gap-1 mt-1">
+                ${itemLoc ? `<span class="lt-drawer-badge" style="font-size: 0.7rem; padding: 0.1rem 0.45rem;"><i class="bi bi-inboxes-fill"></i> ${escapeHtml(itemLoc)}</span>` : ""}
+                ${item.internalCode ? `<span class="text-body-secondary" style="font-size: 0.75rem;">Cód: ${escapeHtml(item.internalCode)}</span>` : ""}
+              </div>
             </td>
             <td class="py-2 text-center small fw-semibold">${borrowedQty} un.</td>
             <td class="py-2 text-center">
@@ -737,12 +781,19 @@ function renderDraftKitItems() {
     return;
   }
 
+  const compMap = new Map(allComponents.map((c) => [c.id, c]));
   kitItemsTbody.innerHTML = draftKitItems
-    .map(
-      (item, idx) => `
+    .map((item, idx) => {
+      const comp = compMap.get(item.componentId);
+      const label = formatComponentDisplayName({
+        componentTypeName: comp?.componentTypeName || item.componentTypeName,
+        name: comp?.name || item.componentName,
+      });
+      const loc = comp?.location || item.location || item.internalCode || "—";
+      return `
       <tr>
-        <td class="ps-2 py-1 fw-medium small">${escapeHtml(item.componentTypeName)}</td>
-        <td class="py-1 small text-body-secondary">${escapeHtml(item.internalCode || "-")}</td>
+        <td class="ps-2 py-1 fw-medium small">${escapeHtml(label)}</td>
+        <td class="py-1 small text-body-secondary">${escapeHtml(loc)}</td>
         <td class="py-1">
           <input
             type="number"
@@ -758,8 +809,8 @@ function renderDraftKitItems() {
             <i class="bi bi-trash"></i>
           </button>
         </td>
-      </tr>`
-    )
+      </tr>`;
+    })
     .join("");
 
   kitItemsTbody.querySelectorAll(".qty-input").forEach((input) => {

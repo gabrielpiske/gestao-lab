@@ -126,7 +126,7 @@ export function renderLayout(user, activePageKey) {
                 id="global-search-input"
                 type="search"
                 class="form-control border-start-0"
-                placeholder="Buscar: resistor 10k, led, multímetro..."
+                placeholder="Buscar: 100uF 25V, 1k5, LM358, gaveta 12, multímetro..."
               />
             </div>
           </form>

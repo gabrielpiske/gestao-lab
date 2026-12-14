@@ -17,11 +17,11 @@
 </head>
 <body>
   <div id="app-shell">
-    <div style="max-width: 1050px;">
+    <div style="max-width: 1080px;">
       <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
         <div>
           <h1 class="h5 mb-0">Equipamentos e Ferramentas</h1>
-          <p class="text-body-secondary small mb-0">Controle de empréstimo, localização e estado operacional de instrumentos e ferramentas.</p>
+          <p class="text-body-secondary small mb-0">Controle padronizado de categoria, localização física, empréstimo e estado operacional.</p>
         </div>
         <button id="new-tool-btn" class="btn btn-primary btn-sm d-none">
           <i class="bi bi-plus-lg"></i> Nova ferramenta
@@ -29,10 +29,18 @@
       </div>
 
       <div class="row g-2 mb-3">
-        <div class="col-12 col-md-6">
-          <input type="search" id="filter-search" class="form-control form-control-sm" placeholder="Buscar por nome, marca, modelo, patrimônio ou local...">
+        <div class="col-12 col-md-5">
+          <div class="input-group input-group-sm">
+            <span class="input-group-text"><i class="bi bi-search"></i></span>
+            <input type="search" id="filter-search" class="form-control" placeholder="Buscar por nome, marca, modelo, patrimônio ou armário/gaveta...">
+          </div>
         </div>
-        <div class="col-12 col-md-4">
+        <div class="col-6 col-md-4">
+          <select id="filter-category" class="form-select form-select-sm">
+            <option value="">Todas as categorias</option>
+          </select>
+        </div>
+        <div class="col-6 col-md-3">
           <select id="filter-status" class="form-select form-select-sm">
             <option value="">Todos os status</option>
             <option value="DISPONIVEL">Disponível</option>
@@ -61,9 +69,22 @@
           <div class="modal-body row g-3">
             <input type="hidden" id="tool-id">
 
-            <div class="col-12 col-md-8">
-              <label class="form-label small text-body-secondary">Nome <span class="text-danger">*</span></label>
-              <input type="text" id="tool-name" class="form-control" placeholder="ex.: Multímetro Digital Fluke 117" required>
+            <div class="col-12 col-md-5">
+              <label class="form-label small text-body-secondary">Categoria <span class="text-danger">*</span></label>
+              <select id="tool-category" class="form-select" required></select>
+            </div>
+            <div class="col-12 col-md-7">
+              <label class="form-label small text-body-secondary">Nome / Identificação <span class="text-danger">*</span></label>
+              <input type="text" id="tool-name" class="form-control" placeholder="ex.: Multímetro Digital True RMS" required>
+            </div>
+
+            <div class="col-6 col-md-4">
+              <label class="form-label small text-body-secondary">Fabricante</label>
+              <input type="text" id="tool-manufacturer" class="form-control" placeholder="ex.: Fluke, Minipa, Hikari">
+            </div>
+            <div class="col-6 col-md-4">
+              <label class="form-label small text-body-secondary">Modelo</label>
+              <input type="text" id="tool-model" class="form-control" placeholder="ex.: ET-2042E, HK-936A">
             </div>
             <div class="col-12 col-md-4">
               <label class="form-label small text-body-secondary">Status operacional</label>
@@ -74,30 +95,43 @@
               </select>
             </div>
 
+            <div class="col-6 col-md-6">
+              <label class="form-label small text-body-secondary">Armário / Bancada</label>
+              <input
+                type="text"
+                id="tool-cabinet"
+                class="form-control"
+                placeholder="ex.: Armário de Instrumentos, Bancada 01"
+                list="tool-cabinet-list"
+              >
+              <datalist id="tool-cabinet-list">
+                <option value="Armário 1"></option>
+                <option value="Armário 2"></option>
+                <option value="Armário de Ferramentas"></option>
+                <option value="Bancada"></option>
+              </datalist>
+            </div>
+            <div class="col-6 col-md-6">
+              <label class="form-label small text-body-secondary">Gaveta / Prateleira</label>
+              <input
+                type="text"
+                id="tool-shelf"
+                class="form-control"
+                placeholder="ex.: Prateleira 2, Gaveta 4"
+              >
+            </div>
+
             <div class="col-6 col-md-4">
               <label class="form-label small text-body-secondary">Patrimônio</label>
               <input type="text" id="tool-patrimonio" class="form-control" placeholder="ex.: PAT-108">
             </div>
             <div class="col-6 col-md-4">
-              <label class="form-label small text-body-secondary">Estado de conservação</label>
-              <select id="tool-condition" class="form-select"></select>
-            </div>
-            <div class="col-12 col-md-4">
-              <label class="form-label small text-body-secondary">Localização</label>
-              <input type="text" id="tool-location" class="form-control" placeholder="ex.: Armário B - Prateleira 2">
-            </div>
-
-            <div class="col-6 col-md-4">
-              <label class="form-label small text-body-secondary">Fabricante</label>
-              <input type="text" id="tool-manufacturer" class="form-control">
-            </div>
-            <div class="col-6 col-md-4">
-              <label class="form-label small text-body-secondary">Modelo</label>
-              <input type="text" id="tool-model" class="form-control">
-            </div>
-            <div class="col-12 col-md-4">
               <label class="form-label small text-body-secondary">Número de série</label>
               <input type="text" id="tool-serial" class="form-control">
+            </div>
+            <div class="col-12 col-md-4">
+              <label class="form-label small text-body-secondary">Estado de conservação</label>
+              <select id="tool-condition" class="form-select"></select>
             </div>
 
             <div class="col-12">
@@ -106,9 +140,14 @@
             </div>
             <div id="tool-form-error" class="alert alert-danger py-2 small d-none"></div>
           </div>
-          <div class="modal-footer">
+          <div class="modal-footer flex-wrap gap-2">
             <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button>
-            <button type="submit" id="tool-submit-btn" class="btn btn-primary">Salvar ferramenta</button>
+            <button type="button" id="tool-save-close-btn" class="btn btn-outline-primary d-none">
+              Salvar e fechar
+            </button>
+            <button type="submit" id="tool-submit-btn" class="btn btn-primary">
+              Salvar e cadastrar próxima
+            </button>
           </div>
         </form>
       </div>

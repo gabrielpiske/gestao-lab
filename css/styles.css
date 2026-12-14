@@ -732,6 +732,50 @@ a {
   flex-shrink: 0;
 }
 
+/* Badges de localização física (Armários e Gavetas numeradas) */
+.lt-drawer-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.22rem 0.58rem;
+  border-radius: 6px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  background-color: var(--lt-primary-soft);
+  color: var(--lt-primary);
+  border: 1px solid var(--lt-primary-border);
+  white-space: nowrap;
+}
+
+.lt-cabinet-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28rem;
+  padding: 0.2rem 0.52rem;
+  border-radius: 6px;
+  font-size: 0.76rem;
+  font-weight: 500;
+  background-color: var(--lt-surface-subtle);
+  color: var(--lt-text-muted);
+  border: 1px solid var(--lt-border);
+  white-space: nowrap;
+}
+
+.lt-drawer-callout {
+  background-color: var(--lt-primary-soft);
+  border: 1px solid var(--lt-primary-border);
+  border-radius: var(--lt-radius);
+  padding: 0.85rem 1rem;
+}
+
+.lt-spec-preview {
+  background-color: var(--lt-surface-subtle);
+  border: 1px dashed var(--lt-primary-border);
+  border-radius: var(--lt-radius);
+  padding: 0.75rem 1rem;
+}
+
 /* ====================================================
    SCROLLBAR
 ==================================================== */

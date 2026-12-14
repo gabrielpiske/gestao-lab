@@ -30,25 +30,26 @@ gestao-lab/
 ├── index.html                 # Dashboard (KPIs, estoque crítico e empréstimos/kits atrasados)
 ├── login.html / register.html # Entrada, recuperação de senha e auto-cadastro Firebase
 ├── kits.html                  # Kits de aulas práticas (1-clique e devolução com baixa/avaria)
-├── components.html            # Catálogo de componentes
-├── component-form.html        # Criar/editar componente (Docente/Admin) ou modo leitura (Visitante/Aluno)
-├── movements.html             # Histórico de entradas e saídas de estoque (perfis operacionais)
-├── tools.html                 # Equipamentos/ferramentas, status operacional, empréstimos e histórico
+├── components.html            # Catálogo padronizado por gaveta, filtro/ordenação por gaveta e modal de baixa rápida
+├── component-form.html        # Cadastro padronizado (modo inventário contínuo, prévia ao vivo e anti-duplicidade)
+├── movements.html             # Histórico de entradas e saídas de estoque com especificação e gaveta
+├── tools.html                 # Equipamentos/ferramentas (categoria padronizada, local estruturado e empréstimos)
 ├── microcontrollers.html      # Placas, status operacional, empréstimos e histórico
-├── search.html                # Busca global (kits, componentes, placas e ferramentas)
+├── search.html                # Busca global multi-termo (kits, componentes + gavetas, placas e ferramentas)
 ├── admin-users.html           # Administração de usuários e papéis (Admin)
-├── admin-types.html           # Tipos e atributos dinâmicos de componentes (Admin)
+├── admin-types.html           # Tipos de componente e gerador das 10 categorias padronizadas (Admin)
 ├── admin-history.html         # Histórico global unificado, auditoria, CSV e hub de reservas (Admin)
 ├── js/
 │   ├── firebase-config.js     # Inicialização Firebase e fallback para emuladores locais
 │   ├── auth-guard.js          # Sessão, perfil, guarda de rotas e avisos não bloqueantes
+│   ├── catalog-standards.js   # Normalizadores eletrônicos (1k5, códigos EIA 104K/2A104J), gavetas e tipos preset
 │   ├── data.js                # Única camada de dados e transações do Firestore
 │   ├── nav.js                 # Casca responsiva (offcanvas-md), tema e modal Meus Empréstimos
-│   ├── utils.js               # Escape HTML, datas, toasts e constantes de domínio
+│   ├── utils.js               # Escape HTML, datas, toasts e reexportação de constantes de domínio
 │   └── <página>.js            # Comportamento específico de cada tela
-├── css/styles.css             # Estilos globais, temas claro/escuro e responsividade mobile
+├── css/styles.css             # Estilos globais, badges de gaveta/armário, temas claro/escuro e mobile
 ├── api/firebase-config.js     # Endpoint Vercel de configuração pública
-├── tests/                     # Verificação estática e testes de firestore.rules no Emulator
+├── tests/                     # Verificação estática, testes unitários, testes de firestore.rules e script de limpeza CLI
 ├── firestore.rules            # Autorização definitiva, RBAC e validação de esquema no banco
 ├── firestore.indexes.json     # Índices compostos requeridos pelas queries
 ├── firebase.json              # Configuração de Hosting, regras/índices e portas dos emuladores
@@ -60,10 +61,10 @@ gestao-lab/
 | Coleção | Função e campos-chave |
 | --- | --- |
 | `users` | Perfil: `name`, `email`, `role`, `active`, `createdAt`; ID é o UID do Auth. |
-| `componentTypes` | Tipos configuráveis: `name`, `description`, `icon`, `attributes[]` (com opções embutidas). |
-| `components` | Inventário: tipo, código, localização, fabricante, `quantity`, `minQuantity` e `critical`. |
-| `stockMovements` | Auditoria imutável de entradas/saídas: componente, `type`, `reason`, `quantity`, `userId`, `userName` e `occurredAt`. |
-| `tools` | Ferramentas: metadados, `condition`, `status` e `currentLoan`. |
+| `componentTypes` | Tipos configuráveis e presets (`presetKey`): `name`, `description`, `icon`, `attributes[]` (com opções e flag `sticky`). |
+| `components` | Inventário padronizado: `componentTypeId`, `componentTypeName`, `name` (especificação gerada automaticamente), `markingCode`, `searchTokens`, `cabinet`, `drawers[]`, `primaryDrawer`, `location`, `internalCode`, `manufacturer`, `quantity`, `minQuantity` e `critical`. |
+| `stockMovements` | Auditoria imutável de entradas/saídas: componente (`componentId`, `componentTypeName`, `componentName`, `componentLocation`), `type`, `reason`, `quantity`, `userId`, `userName` e `occurredAt`. |
+| `tools` | Ferramentas: `name`, `category`, `cabinet`, `shelfOrDrawer`, `location`, `patrimonio`, `condition`, `status` e `currentLoan`. |
 | `toolLoans` | Histórico de empréstimos de ferramentas (inclui `returnedAt`, `returnedByUid`, `returnedByName`). |
 | `microcontrollers` | Placas: família, conectividade, `condition`, `status` e `currentLoan`. |
 | `microcontrollerLoans` | Histórico de empréstimos de microcontroladores (inclui `returnedAt`, `returnedByUid`, `returnedByName`). |
@@ -73,6 +74,13 @@ gestao-lab/
 Estados operacionais de item emprestável (`tools` e `microcontrollers`): `DISPONIVEL`, `EMPRESTADA`, `MANUTENCAO`, `INDISPONIVEL`. Um componente é crítico quando `quantity <= minQuantity`.
 
 ## Fluxos importantes
+
+### Padronização Eletrônica, Gavetas Numeradas e Modo Inventário Contínuo
+
+- `seedStandardComponentTypes()` em `js/data.js` (acionado em `admin-types.html` por `ADMIN`) semeia de forma idempotente as 10 categorias padronizadas do laboratório (`Resistor`, `Capacitor`, `Potenciômetro / Trimpot`, `Circuito Integrado`, `Transistor / Tiristor`, `Regulador de Tensão`, `Diodo / Retificador`, `LED / Display`, `Sensor / Módulo / Atuador` e `Chave / Conector / Passivo Diverso`).
+- `buildComponentStandardization()` em `js/catalog-standards.js` gera automaticamente a especificação (`name`, ex.: `Eletrolítico · 100 µF · 25V`, `1,5 kΩ · 1/4W · 5%`, `LM358N · AmpOp / Comparador · DIP-8`), decodifica notações de engenharia (`1k5`, `4R7`) e códigos comerciais/EIA de capacitores (`104K`, `2A104J`, `473K250V`, `µ22K63`), normaliza Part Numbers de CIs e gera `searchTokens` equivalentes.
+- A localização física de componentes combina `cabinet` (opcional) + `drawers[]` (uma ou múltiplas gavetas numeradas, ex.: `["20", "30"]` -> `Gavetas 20, 30`), com filtro e ordenação numérica por gaveta (`primaryDrawer`) e destaque visual no modal de baixa rápida em `components.html`, nos Kits, na Busca Global e no Histórico.
+- `component-form.html` e `tools.html` oferecem modo de cadastro contínuo (**Salvar e cadastrar próximo/próxima**), preservando tipo/categoria, atributos fixos (`sticky`) e gaveta/armário atual, com verificação anti-duplicidade e atalho `+1 Gaveta`.
 
 ### Estoque e Kits de Aulas Práticas
 
@@ -125,11 +133,14 @@ Travas de integridade impedem:
 A pasta isolada `tests/` valida a aplicação sem introduzir etapa de build no frontend:
 
 ```powershell
-# Verificação estática de sintaxe ES Modules, JSON, HTML e centralização em js/data.js
+# Verificação estática de sintaxe ES Modules, JSON, HTML, centralização em js/data.js + testes unitários de padronização
 npm.cmd --prefix tests run check
 
-# Testes automatizados de firestore.rules nos 4 perfis via Firestore Emulator
+# Testes automatizados completos (unitários + firestore.rules nos 4 perfis via Firestore Emulator)
 Set-Location tests; npm.cmd test
+
+# Utilitário CLI de limpeza seletiva de fim de ciclo (padrão em modo simulação/dry-run; preserva users e microcontrollers)
+node tests/cleanup-cycle.mjs --project <PROJECT_ID>
 ```
 
 Para publicar regras e índices no Firebase de produção (**somente após autorização explícita do usuário**):

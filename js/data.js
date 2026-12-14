@@ -22,6 +22,12 @@ import {
   Timestamp,
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { db } from "./firebase-config.js";
+import {
+  STANDARD_COMPONENT_TYPES,
+  getToolCategoryLabel,
+  parseDrawersInput,
+  formatComponentDisplayName,
+} from "./catalog-standards.js";
 
 function uid() {
   return crypto.randomUUID();
@@ -56,16 +62,51 @@ export async function getComponentType(id) {
   return snap.exists() ? { id: snap.id, ...snap.data() } : null;
 }
 
-export async function createComponentType({ name, description, icon }, user) {
-  return addDoc(componentTypesCol, {
+export async function createComponentType({ name, description, icon, presetKey, attributes }, user) {
+  const payload = {
     name,
     description: description || "",
     icon: icon || "bi-box-seam",
-    attributes: [],
+    attributes: Array.isArray(attributes) ? attributes : [],
     createdBy: user.uid,
     createdByName: user.name,
     createdAt: serverTimestamp(),
-  });
+  };
+  if (presetKey) payload.presetKey = presetKey;
+  return addDoc(componentTypesCol, payload);
+}
+
+/**
+ * Semeia os 10 Tipos de Componente padronizados do laboratório de forma idempotente
+ * (não duplica tipos já existentes com mesmo presetKey ou nome normalizado).
+ */
+export async function seedStandardComponentTypes(user) {
+  const existing = await listComponentTypes();
+  const existingKeys = new Set(existing.map((t) => t.presetKey).filter(Boolean));
+  const existingNames = new Set(existing.map((t) => normalize(t.name)));
+
+  let createdCount = 0;
+  let skippedCount = 0;
+
+  for (const preset of STANDARD_COMPONENT_TYPES) {
+    if (existingKeys.has(preset.presetKey) || existingNames.has(normalize(preset.name))) {
+      skippedCount += 1;
+      continue;
+    }
+    await createComponentType(
+      {
+        name: preset.name,
+        description: preset.description,
+        icon: preset.icon,
+        presetKey: preset.presetKey,
+        attributes: preset.attributes,
+      },
+      user
+    );
+    createdCount += 1;
+  }
+
+  return { createdCount, skippedCount, totalPresets: STANDARD_COMPONENT_TYPES.length };
 }
 
 export async function updateComponentType(id, patch) {
@@ -137,7 +178,7 @@ export async function deleteOption(typeId, attributeId, optionId) {
 /** O Firestore não filtra texto livre nativamente; para o volume típico de um
  *  laboratório (algumas centenas/milhares de itens), carregamos e filtramos
  *  no cliente — simples e rápido o suficiente para este caso de uso. */
-export async function listComponents({ typeId, availability, q } = {}) {
+export async function listComponents({ typeId, availability, drawer, sortBy = "TYPE_ASC", q } = {}) {
   let constraints = [orderBy("componentTypeName")];
   if (typeId) constraints = [where("componentTypeId", "==", typeId), ...constraints];
   const snap = await getDocs(query(componentsCol, ...constraints));
@@ -147,16 +188,76 @@ export async function listComponents({ typeId, availability, q } = {}) {
   if (availability === "OUT_OF_STOCK") items = items.filter((c) => c.quantity === 0);
   if (availability === "IN_STOCK") items = items.filter((c) => c.quantity > 0);
 
-  if (q) {
-    const needle = normalize(q);
-    items = items.filter((c) =>
-      [c.componentTypeName, c.internalCode, c.location, c.manufacturer, c.supplier]
-        .filter(Boolean)
-        .some((field) => normalize(field).includes(needle))
-    );
+  if (drawer) {
+    const cleanDrawer = String(drawer).trim().toUpperCase().replace(/^0+(\d)/, "$1");
+    items = items.filter((c) => {
+      const compDrawers = Array.isArray(c.drawers) && c.drawers.length > 0
+        ? c.drawers
+        : parseDrawersInput(c.location || "").drawers;
+      return compDrawers.includes(cleanDrawer);
+    });
   }
 
+  if (q) {
+    const words = normalize(q).split(/\s+/).filter(Boolean);
+    items = items.filter((c) => {
+      const haystack = normalize(
+        [
+          c.componentTypeName,
+          c.name,
+          c.markingCode,
+          c.searchTokens,
+          c.internalCode,
+          c.location,
+          c.cabinet,
+          ...(Array.isArray(c.drawers) ? c.drawers.map((d) => `gaveta ${d}`) : []),
+          c.manufacturer,
+          c.supplier,
+          c.notes,
+        ]
+          .filter(Boolean)
+          .join(" ")
+      );
+      return words.every((w) => haystack.includes(w));
+    });
+  }
+
+  items.sort((a, b) => {
+    if (sortBy === "DRAWER_ASC") {
+      const dA = typeof a.primaryDrawer === "number" ? a.primaryDrawer : parseDrawersInput(a.location || "").primaryDrawer ?? Number.POSITIVE_INFINITY;
+      const dB = typeof b.primaryDrawer === "number" ? b.primaryDrawer : parseDrawersInput(b.location || "").primaryDrawer ?? Number.POSITIVE_INFINITY;
+      if (dA !== dB) return dA - dB;
+    } else if (sortBy === "QTY_ASC") {
+      if (a.quantity !== b.quantity) return a.quantity - b.quantity;
+    }
+    const typeCmp = String(a.componentTypeName || "").localeCompare(String(b.componentTypeName || ""), "pt-BR");
+    if (typeCmp !== 0) return typeCmp;
+    return String(a.name || a.internalCode || "").localeCompare(
+      String(b.name || b.internalCode || ""),
+      "pt-BR",
+      { numeric: true }
+    );
+  });
+
   return items;
+}
+
+/**
+ * Busca componentes já cadastrados do mesmo tipo com mesma especificação padronizada,
+ * para alertar sobre duplicidade antes de criar um novo registro.
+ */
+export async function findDuplicateComponents({ componentTypeId, name, excludeId = null }) {
+  if (!componentTypeId || !name) return [];
+  const sameType = await listComponents({ typeId: componentTypeId });
+  const stripParen = (s) => normalize(String(s || "").replace(/\([^)]*\)/g, "").trim());
+  const targetCore = stripParen(name);
+  const targetFull = normalize(name);
+
+  return sameType.filter((c) => {
+    if (excludeId && c.id === excludeId) return false;
+    if (!c.name) return false;
+    return normalize(c.name) === targetFull || (targetCore && stripParen(c.name) === targetCore);
+  });
 }
 
 export async function getComponent(id) {
@@ -269,6 +370,8 @@ export async function registerMovement(componentId, { type, reason, quantity, no
     tx.set(movementRef, {
       componentId,
       componentTypeName: component.componentTypeName,
+      componentName: component.name || null,
+      componentLocation: component.location || null,
       componentInternalCode: component.internalCode || null,
       type,
       reason,
@@ -283,19 +386,37 @@ export async function registerMovement(componentId, { type, reason, quantity, no
 
 /* ============================== FERRAMENTAS ============================== */
 
-export async function listTools({ status, q } = {}) {
+export async function listTools({ status, category, q } = {}) {
   let constraints = [orderBy("name")];
   if (status) constraints = [where("status", "==", status), ...constraints];
   const snap = await getDocs(query(toolsCol, ...constraints));
   let items = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
 
+  if (category) {
+    items = items.filter((t) => t.category === category);
+  }
+
   if (q) {
-    const needle = normalize(q);
-    items = items.filter((t) =>
-      [t.name, t.manufacturer, t.model, t.patrimonio, t.location]
-        .filter(Boolean)
-        .some((f) => normalize(f).includes(needle))
-    );
+    const words = normalize(q).split(/\s+/).filter(Boolean);
+    items = items.filter((t) => {
+      const haystack = normalize(
+        [
+          t.name,
+          t.category,
+          getToolCategoryLabel(t.category),
+          t.manufacturer,
+          t.model,
+          t.patrimonio,
+          t.location,
+          t.cabinet,
+          t.shelfOrDrawer,
+          t.serialNumber,
+        ]
+          .filter(Boolean)
+          .join(" ")
+      );
+      return words.every((w) => haystack.includes(w));
+    });
   }
 
   return items;
@@ -665,8 +786,12 @@ export async function borrowKit(kitId, { expectedReturnAt, notes }, user) {
       const needed = Number(item.quantity || 1);
 
       if (comp.quantity < needed) {
+        const displayTitle = formatComponentDisplayName({
+          componentTypeName: comp.componentTypeName || item.componentTypeName,
+          name: comp.name || item.componentName,
+        });
         throw new Error(
-          `Estoque insuficiente para "${comp.componentTypeName || item.componentTypeName}". Disponível: ${comp.quantity}, necessário: ${needed}.`
+          `Estoque insuficiente para "${displayTitle}". Disponível: ${comp.quantity}, necessário: ${needed}.`
         );
       }
 
@@ -688,6 +813,8 @@ export async function borrowKit(kitId, { expectedReturnAt, notes }, user) {
         data: {
           componentId: item.componentId,
           componentTypeName: comp.componentTypeName || item.componentTypeName || "Componente",
+          componentName: comp.name || item.componentName || null,
+          componentLocation: comp.location || item.location || null,
           componentInternalCode: comp.internalCode || item.internalCode || null,
           type: "SAIDA",
           reason: `Retirada de Kit: ${kit.name}`,
@@ -799,6 +926,8 @@ export async function returnKitLoan(loanId, actorUser, options = {}) {
       returnedItems.push({
         componentId: item.componentId,
         componentTypeName: item.componentTypeName || "Componente",
+        componentName: item.componentName || null,
+        location: item.location || null,
         internalCode: item.internalCode || null,
         borrowedQty,
         returnedQty: returnQty,
@@ -838,6 +967,8 @@ export async function returnKitLoan(loanId, actorUser, options = {}) {
           data: {
             componentId: item.componentId,
             componentTypeName: comp.componentTypeName || item.componentTypeName || "Componente",
+            componentName: comp.name || item.componentName || null,
+            componentLocation: comp.location || item.location || null,
             componentInternalCode: comp.internalCode || item.internalCode || null,
             type: "ENTRADA",
             reason: `Devolução de Kit: ${loan.kitName}`,
@@ -1007,14 +1138,22 @@ export async function loadUnifiedAuditData(limitPerType = 150) {
   // 1. Processar movimentações de estoque
   for (const m of movements) {
     const occurredDate = toDateOrNull(m.occurredAt);
+    const subtitleParts = [
+      m.componentLocation ? m.componentLocation : "",
+      m.componentInternalCode ? `Cód: ${m.componentInternalCode}` : "",
+    ].filter(Boolean);
+
     unifiedList.push({
       id: m.id,
       sourceType: "MOVEMENT",
       sourceLabel: "Movimentação de Estoque",
       icon: "bi-box-seam",
       badgeClass: m.type === "ENTRADA" ? "success" : "danger",
-      itemTitle: m.componentTypeName || "Componente",
-      itemSubtitle: m.componentInternalCode ? `Cód: ${m.componentInternalCode}` : "",
+      itemTitle: formatComponentDisplayName({
+        componentTypeName: m.componentTypeName || "Componente",
+        name: m.componentName,
+      }),
+      itemSubtitle: subtitleParts.join(" · "),
       userId: m.userId,
       userName: m.userName || "Usuário não identificado",
       eventDate: occurredDate,

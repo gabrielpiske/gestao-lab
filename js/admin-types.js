@@ -5,6 +5,7 @@ import {
   listComponentTypes,
   createComponentType,
   deleteComponentType,
+  seedStandardComponentTypes,
   addAttribute,
   deleteAttribute,
   addOption,
@@ -19,6 +20,7 @@ const container = document.getElementById("types-accordion");
 let expandedTypeId = null;
 
 document.getElementById("new-type-form").addEventListener("submit", onCreateType);
+document.getElementById("seed-standard-types-btn")?.addEventListener("click", onSeedStandardTypes);
 
 await renderTypes();
 
@@ -39,14 +41,20 @@ async function renderTypes() {
 
 function renderTypeCard(type) {
   const isExpanded = expandedTypeId === type.id;
-  const attributes = [...type.attributes].sort((a, b) => a.sortOrder - b.sortOrder);
+  const attributes = [...(type.attributes || [])].sort((a, b) => a.sortOrder - b.sortOrder);
+  const iconClass = type.icon || "bi-box-seam";
 
   return `
     <div class="lt-card p-3" data-type-id="${type.id}">
-      <div class="d-flex justify-content-between align-items-center">
+      <div class="d-flex justify-content-between align-items-center gap-2">
         <button class="btn btn-sm btn-link text-decoration-none p-0 text-start flex-grow-1 type-toggle" data-id="${type.id}">
-          <span class="fw-medium">${escapeHtml(type.name)}</span>
-          <span class="text-body-secondary small ms-2">${attributes.length} atributo(s)</span>
+          <div class="d-flex align-items-center flex-wrap gap-2">
+            <i class="bi ${escapeHtml(iconClass)} text-primary"></i>
+            <span class="fw-medium text-body">${escapeHtml(type.name)}</span>
+            ${type.presetKey ? `<span class="badge bg-primary-subtle text-primary border border-primary-subtle" style="font-size: 0.68rem;">Padrão</span>` : ""}
+            <span class="text-body-secondary small">${attributes.length} atributo(s)</span>
+          </div>
+          ${type.description ? `<div class="text-body-secondary small mt-1">${escapeHtml(type.description)}</div>` : ""}
         </button>
         <button class="btn btn-sm btn-outline-danger delete-type-btn" data-id="${type.id}" title="Excluir tipo">
           <i class="bi bi-trash"></i>
@@ -184,6 +192,32 @@ async function onCreateType(e) {
     await renderTypes();
   } catch (err) {
     showError(err.message || "Não foi possível criar o tipo.");
+  }
+}
+
+async function onSeedStandardTypes() {
+  const btn = document.getElementById("seed-standard-types-btn");
+  if (!btn) return;
+  const originalHtml = btn.innerHTML;
+  btn.disabled = true;
+  btn.innerHTML = `<span class="spinner-border spinner-border-sm me-1"></span> Gerando...`;
+
+  try {
+    const { createdCount, skippedCount } = await seedStandardComponentTypes(user);
+    if (createdCount > 0) {
+      showSuccess(
+        `${createdCount} tipo(s) padronizado(s) criado(s)${skippedCount > 0 ? ` (${skippedCount} já existiam)` : ""}!`
+      );
+    } else {
+      showSuccess("Todos os 10 tipos padronizados já estão cadastrados.");
+    }
+    await renderTypes();
+  } catch (err) {
+    console.error("Erro ao semear tipos padronizados:", err);
+    showError(err.message || "Não foi possível gerar os tipos padronizados.");
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = originalHtml;
   }
 }
 

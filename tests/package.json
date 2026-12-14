@@ -5,9 +5,10 @@
   "type": "module",
   "description": "Suíte isolada de verificação estática e testes das firestore.rules do LabTrack (sem adicionar etapa de build à aplicação).",
   "scripts": {
-    "check": "node --experimental-vm-modules static-verify.mjs",
+    "check": "node --experimental-vm-modules static-verify.mjs && node --test catalog-standards.test.mjs",
+    "test:unit": "node --test catalog-standards.test.mjs",
     "test:rules": "node --test firestore.rules.test.mjs",
-    "test": "firebase emulators:exec --config ../firebase.json --only firestore --project demo-labtrack \"node --test firestore.rules.test.mjs\""
+    "test": "firebase emulators:exec --config ../firebase.json --only firestore --project demo-labtrack \"node --test catalog-standards.test.mjs firestore.rules.test.mjs\""
   },
   "devDependencies": {
     "@firebase/rules-unit-testing": "^3.0.4",

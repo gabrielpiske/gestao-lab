@@ -1,7 +1,15 @@
 import { requireAuth } from "./auth-guard.js";
 import { renderLayout } from "./nav.js";
 import { listComponents, listTools, listMicrocontrollers, listKits } from "./data.js";
-import { escapeHtml, getQueryParam, TOOL_STATUS_LABELS, MICROCONTROLLER_STATUS_LABELS, MICROCONTROLLER_FAMILIES } from "./utils.js";
+import {
+  escapeHtml,
+  getQueryParam,
+  TOOL_STATUS_LABELS,
+  MICROCONTROLLER_STATUS_LABELS,
+  MICROCONTROLLER_FAMILIES,
+  formatComponentDisplayName,
+  getToolCategoryLabel,
+} from "./utils.js";
 
 const user = await requireAuth();
 renderLayout(user, "search");
@@ -52,9 +60,12 @@ async function runSearch() {
           .slice(0, 15)
           .map(
             (c) => `
-        <a href="component-form.html?id=${c.id}" class="d-flex justify-content-between small text-decoration-none border-bottom pb-2 mb-2 d-block">
-          <span>${escapeHtml(c.componentTypeName)} ${c.internalCode ? `(${escapeHtml(c.internalCode)})` : ""}</span>
-          <span class="text-body-secondary">${escapeHtml(c.location) || ""}</span>
+        <a href="component-form.html?id=${encodeURIComponent(c.id)}" class="d-flex justify-content-between align-items-center gap-2 small text-decoration-none border-bottom pb-2 mb-2">
+          <div>
+            <span class="fw-medium">${escapeHtml(formatComponentDisplayName(c))}</span>
+            <span class="text-body-secondary ms-1">(${c.quantity} un.)</span>
+          </div>
+          ${c.location ? `<span class="lt-drawer-badge"><i class="bi bi-inboxes-fill"></i> ${escapeHtml(c.location)}</span>` : `<span class="text-body-secondary">—</span>`}
         </a>`
           )
           .join("")
@@ -95,9 +106,14 @@ async function runSearch() {
           .slice(0, 15)
           .map((t) => {
             const statusInfo = TOOL_STATUS_LABELS[t.status] || { label: t.status, badge: "secondary" };
+            const catLabel = getToolCategoryLabel(t.category);
             return `
-              <div class="d-flex justify-content-between small border-bottom pb-2 mb-2">
-                <span>${escapeHtml(t.name)}</span>
+              <div class="d-flex justify-content-between align-items-center gap-2 small border-bottom pb-2 mb-2">
+                <div>
+                  <a href="tools.html" class="text-decoration-none fw-medium">${escapeHtml(t.name)}</a>
+                  ${catLabel ? `<span class="text-body-secondary ms-1">· ${escapeHtml(catLabel)}</span>` : ""}
+                  ${t.location ? `<span class="text-body-secondary ms-1">(${escapeHtml(t.location)})</span>` : ""}
+                </div>
                 <span class="badge text-bg-${statusInfo.badge}">${statusInfo.label}</span>
               </div>`;
           })

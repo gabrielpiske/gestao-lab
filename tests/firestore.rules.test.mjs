@@ -482,4 +482,101 @@ describe("LabTrack Firestore Security Rules", () => {
     await assertFails(updateDoc(doc(adminDb, "users", "admin-1"), { active: false }));
     await assertFails(deleteDoc(doc(adminDb, "users", "admin-1")));
   });
+
+  it("valida o esquema padronizado de gavetas, especificações, tipos preset e categorias de ferramentas", async () => {
+    const adminDb = testEnv.authenticatedContext("admin-1").firestore();
+    const docenteDb = testEnv.authenticatedContext("docente-1").firestore();
+    const aluno1Db = testEnv.authenticatedContext("aluno-1").firestore();
+    const now = Timestamp.now();
+
+    // ADMIN pode criar Tipo Padronizado com presetKey
+    await assertSucceeds(
+      setDoc(doc(adminDb, "componentTypes", "type-cap-std"), {
+        name: "Capacitor",
+        description: "Capacitores padronizados",
+        icon: "bi-battery-charging",
+        presetKey: "CAPACITOR",
+        attributes: [],
+        createdBy: "admin-1",
+        createdAt: now,
+      })
+    );
+
+    // DOCENTE pode cadastrar componente com múltiplas gavetas, armário opcional e especificação gerada
+    await assertSucceeds(
+      setDoc(doc(docenteDb, "components", "comp-cap-100uf"), {
+        componentTypeId: "type-cap-std",
+        componentTypeName: "Capacitor",
+        name: "Eletrolítico · 100 µF · 25V",
+        markingCode: null,
+        searchTokens: "capacitor eletrolitico 100 uf 25v gaveta 11 gaveta 12",
+        cabinet: null,
+        drawers: ["11", "12"],
+        primaryDrawer: 11,
+        location: "Gavetas 11, 12",
+        quantity: 40,
+        minQuantity: 5,
+        critical: false,
+        attributes: { dielectric: "opt_eletrolitico", capacitance: "100", unit: "opt_uf", voltage: "opt_25v" },
+        createdAt: now,
+        updatedAt: now,
+      })
+    );
+
+    // DOCENTE pode cadastrar ferramenta com categoria e localização estruturada (cabinet + shelfOrDrawer)
+    await assertSucceeds(
+      setDoc(doc(docenteDb, "tools", "tool-std-1"), {
+        name: "Multímetro Digital True RMS",
+        category: "INSTRUMENTACAO",
+        cabinet: "Armário 1",
+        shelfOrDrawer: "Prateleira 2",
+        location: "Armário 1 · Prateleira 2",
+        patrimonio: "PAT-201",
+        condition: "NOVO",
+        status: "DISPONIVEL",
+        currentLoan: null,
+        createdAt: now,
+      })
+    );
+
+    // ALUNO pode dar baixa no componente padronizado e gravar componentName + componentLocation na movimentação
+    await assertSucceeds(
+      updateDoc(doc(aluno1Db, "components", "comp-cap-100uf"), {
+        quantity: 38,
+        critical: false,
+        updatedAt: now,
+      })
+    );
+    await assertSucceeds(
+      setDoc(doc(aluno1Db, "stockMovements", "mov-std-1"), {
+        componentId: "comp-cap-100uf",
+        componentTypeName: "Capacitor",
+        componentName: "Eletrolítico · 100 µF · 25V",
+        componentLocation: "Gavetas 11, 12",
+        type: "SAIDA",
+        reason: "AULA_PRATICA",
+        quantity: 2,
+        userId: "aluno-1",
+        userName: "Aluno Um",
+        occurredAt: now,
+      })
+    );
+
+    // ALUNO NÃO pode alterar gavetas, especificação nem categoria de ferramenta
+    await assertFails(
+      updateDoc(doc(aluno1Db, "components", "comp-cap-100uf"), {
+        drawers: ["99"],
+      })
+    );
+    await assertFails(
+      updateDoc(doc(aluno1Db, "components", "comp-cap-100uf"), {
+        name: "Capacitor adulterado",
+      })
+    );
+    await assertFails(
+      updateDoc(doc(aluno1Db, "tools", "tool-std-1"), {
+        category: "SOLDAGEM",
+      })
+    );
+  });
 });

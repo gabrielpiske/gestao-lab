@@ -7,7 +7,13 @@ import {
   listRecentMovements,
   listActiveAndOverdueLoans,
 } from "./data.js";
-import { escapeHtml, timeAgo, formatDate, STOCK_MOVEMENT_REASONS } from "./utils.js";
+import {
+  escapeHtml,
+  timeAgo,
+  formatDate,
+  STOCK_MOVEMENT_REASONS,
+  formatComponentDisplayName,
+} from "./utils.js";
 
 const user = await requireAuth();
 renderLayout(user, "dashboard");
@@ -122,10 +128,13 @@ async function loadCritical() {
     container.innerHTML = items
       .map(
         (c) => `
-        <div class="d-flex justify-content-between small border-bottom pb-2">
-          <span>${escapeHtml(c.componentTypeName)}${c.internalCode ? ` (${escapeHtml(c.internalCode)})` : ""}</span>
-          <span class="text-danger">${c.quantity} / mín. ${c.minQuantity}</span>
-        </div>`
+        <a href="component-form.html?id=${encodeURIComponent(c.id)}" class="d-flex justify-content-between align-items-center gap-2 small text-decoration-none border-bottom pb-2">
+          <div>
+            <div class="fw-medium text-body">${escapeHtml(formatComponentDisplayName(c))}</div>
+            ${c.location ? `<div class="text-body-secondary" style="font-size: 0.74rem;"><i class="bi bi-inboxes me-1"></i>${escapeHtml(c.location)}</div>` : ""}
+          </div>
+          <span class="text-danger fw-semibold text-nowrap">${c.quantity} / mín. ${c.minQuantity}</span>
+        </a>`
       )
       .join("");
   } catch (err) {
@@ -148,16 +157,20 @@ async function loadRecentMovements() {
       return;
     }
     container.innerHTML = items
-      .map(
-        (m) => `
-        <div class="d-flex justify-content-between small border-bottom pb-2">
+      .map((m) => {
+        const label = formatComponentDisplayName({
+          componentTypeName: m.componentTypeName,
+          name: m.componentName,
+        });
+        return `
+        <div class="d-flex justify-content-between align-items-start gap-2 small border-bottom pb-2">
           <span>
             <i class="bi ${m.type === "ENTRADA" ? "bi-arrow-down-circle text-success" : "bi-arrow-up-circle text-danger"}"></i>
-            ${escapeHtml(m.componentTypeName)} — ${m.quantity}un — ${escapeHtml(reasonLabels[m.reason] || m.reason)}
+            ${escapeHtml(label)} — <strong>${m.quantity}un</strong> — ${escapeHtml(reasonLabels[m.reason] || m.reason)}
           </span>
-          <span class="text-body-secondary">${timeAgo(m.occurredAt)}</span>
-        </div>`
-      )
+          <span class="text-body-secondary text-nowrap">${timeAgo(m.occurredAt)}</span>
+        </div>`;
+      })
       .join("");
   } catch (err) {
     container.innerHTML = `<p class="text-danger small mb-0">Não foi possível carregar as movimentações.</p>`;

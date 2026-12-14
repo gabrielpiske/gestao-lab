@@ -15,6 +15,7 @@ rules_version = '2';
 //   - name: string (obrigatório, 1..120)
 //   - description: string (opcional, <= 500)
 //   - icon: string (opcional, <= 80)
+//   - presetKey: string/null (opcional, <= 60)
 //   - attributes: list (opcional, <= 60 atributos embutidos)
 //   - createdBy, createdByName, updatedBy, updatedByName: string (opcionais)
 //   - createdAt, updatedAt: timestamp (opcionais; createdAt imutável)
@@ -23,6 +24,9 @@ rules_version = '2';
 //   - quantity: number (obrigatório, >= 0)
 //   - minQuantity: number (obrigatório, >= 0)
 //   - critical: bool (obrigatório; para operadores: quantity <= minQuantity)
+//   - name, markingCode, searchTokens, cabinet: string/null (opcionais)
+//   - drawers: list/null (opcional, <= 30 gavetas)
+//   - primaryDrawer: number/null (opcional, 0..100000)
 //   - componentTypeId, componentTypeName, internalCode, location,
 //     supplier, manufacturer, acquisitionDate, notes: string/null (opcionais)
 //   - price: number/null (opcional, >= 0)
@@ -34,16 +38,17 @@ rules_version = '2';
 //   - componentId: string (obrigatório, 1..128)
 //   - type: string (obrigatório) - 'ENTRADA' | 'SAIDA'
 //   - quantity: number (obrigatório, > 0)
-//   - componentTypeName, componentInternalCode, reason, notes, userName,
-//     kitId, kitLoanId, kitName: string/null (opcionais)
+//   - componentName, componentLocation, componentTypeName, componentInternalCode,
+//     reason, notes, userName, kitId, kitLoanId, kitName: string/null (opcionais)
 //   - occurredAt: timestamp (opcional)
 //
 // Coleções: tools/{toolId} e microcontrollers/{microcontrollerId}
 //   - name: string (obrigatório, 1..150)
 //   - status: string (obrigatório) - 'DISPONIVEL' | 'EMPRESTADA' | 'MANUTENCAO' | 'INDISPONIVEL'
 //   - currentLoan: map | null (obrigatório null quando não EMPRESTADA; map quando EMPRESTADA)
-//   - campos descritivos (patrimonio, condition, manufacturer, model, serialNumber,
-//     family, connectivity, voltage, location, notes) e metadados de auditoria
+//   - campos descritivos (category, cabinet, shelfOrDrawer em tools; patrimonio, condition,
+//     manufacturer, model, serialNumber, family, connectivity, voltage, location, notes)
+//     e metadados de auditoria
 //
 // Coleções: toolLoans/{loanId} e microcontrollerLoans/{loanId}
 //   - userId: string (obrigatório, == request.auth.uid na criação)
@@ -166,7 +171,7 @@ service cloud.firestore {
 
     function isValidComponentType(data) {
       return data.keys().hasOnly([
-          'name', 'description', 'icon', 'attributes',
+          'name', 'description', 'icon', 'presetKey', 'attributes',
           'createdBy', 'createdByName', 'createdAt',
           'updatedAt', 'updatedBy', 'updatedByName'
         ])
@@ -174,6 +179,7 @@ service cloud.firestore {
         && isValidString(data.name, 1, 120)
         && isOptionalString(data, 'description', 500)
         && isOptionalString(data, 'icon', 80)
+        && isOptionalString(data, 'presetKey', 60)
         && (!('attributes' in data) || (data.attributes is list && data.attributes.size() <= 60))
         && isOptionalString(data, 'createdBy', 128)
         && isOptionalString(data, 'createdByName', 150)
@@ -187,6 +193,7 @@ service cloud.firestore {
       return data.keys().hasAll(['quantity', 'minQuantity', 'critical'])
         && data.keys().hasOnly([
           'componentTypeId', 'componentTypeName', 'internalCode', 'location',
+          'name', 'markingCode', 'searchTokens', 'cabinet', 'drawers', 'primaryDrawer',
           'quantity', 'minQuantity', 'supplier', 'manufacturer',
           'acquisitionDate', 'price', 'notes', 'attributes', 'critical',
           'createdAt', 'updatedAt', 'createdBy', 'createdByName',
@@ -199,6 +206,12 @@ service cloud.firestore {
         && isOptionalString(data, 'componentTypeName', 150)
         && isOptionalString(data, 'internalCode', 100)
         && isOptionalString(data, 'location', 150)
+        && isOptionalString(data, 'name', 200)
+        && isOptionalString(data, 'markingCode', 80)
+        && isOptionalString(data, 'searchTokens', 600)
+        && isOptionalString(data, 'cabinet', 100)
+        && (!('drawers' in data) || data.drawers == null || (data.drawers is list && data.drawers.size() <= 30))
+        && isOptionalNumber(data, 'primaryDrawer', 0, 100000)
         && isOptionalString(data, 'supplier', 150)
         && isOptionalString(data, 'manufacturer', 150)
         && isOptionalString(data, 'acquisitionDate', 40)
@@ -216,7 +229,8 @@ service cloud.firestore {
     function isValidStockMovement(data) {
       return data.keys().hasAll(['userId', 'type', 'quantity', 'componentId'])
         && data.keys().hasOnly([
-          'componentId', 'componentTypeName', 'componentInternalCode',
+          'componentId', 'componentName', 'componentLocation',
+          'componentTypeName', 'componentInternalCode',
           'type', 'reason', 'quantity', 'notes',
           'userId', 'userName', 'occurredAt',
           'kitId', 'kitLoanId', 'kitName'
@@ -225,6 +239,8 @@ service cloud.firestore {
         && data.type in ['ENTRADA', 'SAIDA']
         && data.quantity is number && data.quantity > 0 && data.quantity <= 1000000000
         && isValidString(data.componentId, 1, 128)
+        && isOptionalString(data, 'componentName', 200)
+        && isOptionalString(data, 'componentLocation', 150)
         && isOptionalString(data, 'componentTypeName', 150)
         && isOptionalString(data, 'componentInternalCode', 100)
         && isOptionalString(data, 'reason', 250)
@@ -250,7 +266,8 @@ service cloud.firestore {
     function isValidTool(data) {
       return data.keys().hasAll(['name', 'status', 'currentLoan'])
         && data.keys().hasOnly([
-          'name', 'patrimonio', 'condition', 'manufacturer', 'model',
+          'name', 'category', 'cabinet', 'shelfOrDrawer',
+          'patrimonio', 'condition', 'manufacturer', 'model',
           'serialNumber', 'location', 'notes', 'status', 'currentLoan',
           'createdAt', 'updatedAt', 'createdBy', 'createdByName',
           'updatedBy', 'updatedByName'
@@ -260,6 +277,9 @@ service cloud.firestore {
         && (data.status == 'EMPRESTADA'
             ? isValidCurrentLoanMap(data.currentLoan)
             : data.currentLoan == null)
+        && isOptionalString(data, 'category', 80)
+        && isOptionalString(data, 'cabinet', 100)
+        && isOptionalString(data, 'shelfOrDrawer', 100)
         && isOptionalString(data, 'patrimonio', 100)
         && isOptionalString(data, 'condition', 50)
         && isOptionalString(data, 'manufacturer', 150)

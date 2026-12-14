@@ -24,11 +24,26 @@
         <li class="nav-item"><a class="nav-link" href="admin-history.html">Histórico & Auditoria</a></li>
       </ul>
 
-      <h1 class="h5 mb-1">Tipos de componente</h1>
-      <p class="small text-body-secondary mb-4">
-        Crie novos tipos (ex.: Resistor, Capacitor, Sensor) e defina os atributos próprios de cada um. Não há uma lista
-        fixa de tipos — crie quantos precisar, quando precisar.
-      </p>
+      <div class="d-flex justify-content-between align-items-start flex-wrap gap-2 mb-3">
+        <div>
+          <h1 class="h5 mb-1">Tipos de componente</h1>
+          <p class="small text-body-secondary mb-0">
+            Defina as categorias e atributos estruturados para padronizar o cadastro de componentes (sem separadores manuais).
+          </p>
+        </div>
+        <button type="button" id="seed-standard-types-btn" class="btn btn-sm btn-outline-primary d-flex align-items-center gap-1">
+          <i class="bi bi-stars"></i> Gerar Tipos Padronizados
+        </button>
+      </div>
+
+      <div class="lt-card p-3 mb-4 bg-body-tertiary">
+        <div class="d-flex align-items-start gap-2 small">
+          <i class="bi bi-info-circle text-primary mt-1"></i>
+          <div>
+            <strong>Padrão de bancada pronto para uso:</strong> o botão <em>Gerar Tipos Padronizados</em> cria automaticamente as 10 categorias do laboratório (Resistor, Capacitor, Potenciômetro/Trimpot, Circuito Integrado, Transistor/Tiristor, Regulador de Tensão, Diodo, LED/Display, Sensor/Módulo e Chave/Passivo Diverso) com unidades, tensões e encapsulamentos padronizados. Tipos já existentes não são duplicados.
+          </div>
+        </div>
+      </div>
 
       <form id="new-type-form" class="d-flex gap-2 mb-4">
         <input type="text" id="new-type-name" class="form-control" placeholder="Nome do novo tipo (ex.: Push Button)" required>

@@ -161,3 +161,16 @@ export const MICROCONTROLLER_STATUS_LABELS = {
   INDISPONIVEL: { label: "Indisponível", badge: "secondary" },
 };
 
+export {
+  TOOL_CATEGORIES,
+  getToolCategoryLabel,
+  parseDrawersInput,
+  formatDrawersLabel,
+  formatComponentLocation,
+  formatToolLocation,
+  parseEngineeringValue,
+  decodeCapacitorMarking,
+  buildComponentStandardization,
+  formatComponentDisplayName,
+} from "./catalog-standards.js";
+

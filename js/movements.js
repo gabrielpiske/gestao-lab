@@ -5,6 +5,8 @@ import {
   escapeHtml,
   formatDateTime,
   STOCK_MOVEMENT_REASONS,
+  normalizeSearch,
+  formatComponentDisplayName,
 } from "./utils.js";
 
 const user = await requireAuth({ requireWrite: true });
@@ -31,22 +33,25 @@ function renderTable(movements) {
   }
 
   tbody.innerHTML = movements
-    .map(
-      (m) => `
+    .map((m) => {
+      const title = formatComponentDisplayName({
+        componentTypeName: m.componentTypeName,
+        name: m.componentName,
+      });
+      const subParts = [
+        m.componentLocation ? `<i class="bi bi-inboxes me-1"></i>${escapeHtml(m.componentLocation)}` : "",
+        m.componentInternalCode ? `Cód: ${escapeHtml(m.componentInternalCode)}` : "",
+      ].filter(Boolean);
+
+      return `
       <tr>
         <td class="ps-3">
-          ${escapeHtml(m.componentTypeName)}
-          ${
-            m.componentInternalCode
-              ? ` (${escapeHtml(m.componentInternalCode)})`
-              : ""
-          }
+          <div class="fw-medium">${escapeHtml(title)}</div>
+          ${subParts.length ? `<div class="text-body-secondary" style="font-size: 0.74rem;">${subParts.join(" · ")}</div>` : ""}
         </td>
 
         <td>
-          <span class="badge text-bg-${
-            m.type === "ENTRADA" ? "success" : "danger"
-          }">
+          <span class="badge text-bg-${m.type === "ENTRADA" ? "success" : "danger"}">
             ${m.type === "ENTRADA" ? "Entrada" : "Saída"}
           </span>
         </td>
@@ -55,7 +60,7 @@ function renderTable(movements) {
           ${escapeHtml(reasonLabels[m.reason] || m.reason)}
         </td>
 
-        <td>${m.quantity}</td>
+        <td class="fw-semibold">${m.quantity}</td>
 
         <td class="text-body-secondary">
           ${escapeHtml(m.userName)}
@@ -65,8 +70,8 @@ function renderTable(movements) {
           ${formatDateTime(m.occurredAt)}
         </td>
       </tr>
-    `
-    )
+    `;
+    })
     .join("");
 }
 
@@ -76,11 +81,16 @@ try {
   renderTable(allMovements);
 
   searchInput.addEventListener("input", () => {
-    const search = searchInput.value.trim().toLowerCase();
+    const search = normalizeSearch(searchInput.value.trim());
 
-    const filtered = allMovements.filter((m) =>
-      (m.userName || "").toLowerCase().includes(search)
-    );
+    const filtered = allMovements.filter((m) => {
+      const hay = normalizeSearch(
+        [m.userName, m.componentTypeName, m.componentName, m.componentLocation, m.componentInternalCode, m.reason]
+          .filter(Boolean)
+          .join(" ")
+      );
+      return hay.includes(search);
+    });
 
     renderTable(filtered);
   });

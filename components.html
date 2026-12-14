@@ -17,29 +17,55 @@
 </head>
 <body>
   <div id="app-shell">
-    <div style="max-width: 1100px;">
-      <div class="d-flex justify-content-between align-items-center mb-3">
-        <h1 class="h5 mb-0">Componentes</h1>
+    <div style="max-width: 1140px;">
+      <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+        <div>
+          <h1 class="h5 mb-0">Componentes</h1>
+          <p class="small text-body-secondary mb-0">
+            Catálogo padronizado por especificação e numeração de gavetas, com baixa rápida de bancada.
+          </p>
+        </div>
         <a href="component-form.html" id="new-component-link" class="btn btn-primary btn-sm d-none">
           <i class="bi bi-plus-lg"></i> Novo componente
         </a>
       </div>
 
+      <!-- Barra de Filtros e Ordenação -->
       <div class="row g-2 mb-3">
-        <div class="col-12 col-md-5">
-          <input type="search" id="filter-search" class="form-control form-control-sm" placeholder="Buscar por código, localização, fabricante...">
+        <div class="col-12 col-lg-4">
+          <div class="input-group input-group-sm">
+            <span class="input-group-text"><i class="bi bi-search"></i></span>
+            <input
+              type="search"
+              id="filter-search"
+              class="form-control"
+              placeholder="Buscar: 100uF 25V, 1k5, 104K, LM358, gaveta 12..."
+            >
+          </div>
         </div>
-        <div class="col-6 col-md-3">
+        <div class="col-6 col-md-3 col-lg-2">
           <select id="filter-type" class="form-select form-select-sm">
             <option value="">Todos os tipos</option>
           </select>
         </div>
-        <div class="col-6 col-md-3">
+        <div class="col-6 col-md-3 col-lg-2">
+          <select id="filter-drawer" class="form-select form-select-sm">
+            <option value="">Todas as gavetas</option>
+          </select>
+        </div>
+        <div class="col-6 col-md-3 col-lg-2">
           <select id="filter-availability" class="form-select form-select-sm">
-            <option value="">Todas as disponibilidades</option>
+            <option value="">Disponibilidade</option>
             <option value="IN_STOCK">Em estoque</option>
-            <option value="OUT_OF_STOCK">Sem estoque</option>
             <option value="CRITICAL">Estoque crítico</option>
+            <option value="OUT_OF_STOCK">Sem estoque</option>
+          </select>
+        </div>
+        <div class="col-6 col-md-3 col-lg-2">
+          <select id="filter-sort" class="form-select form-select-sm">
+            <option value="TYPE_ASC">Ordenar: Tipo / Valor</option>
+            <option value="DRAWER_ASC">Ordenar: Nº da Gaveta</option>
+            <option value="QTY_ASC">Ordenar: Menor estoque</option>
           </select>
         </div>
       </div>
@@ -48,17 +74,83 @@
         <table class="table table-sm mb-0 align-middle">
           <thead>
             <tr class="small text-body-secondary">
-              <th class="ps-3">Tipo</th>
-              <th>Código</th>
+              <th class="ps-3">Componente / Especificação</th>
+              <th>Gaveta / Localização</th>
               <th>Quantidade</th>
-              <th>Localização</th>
-              <th>Fabricante</th>
+              <th class="pe-3 text-end">Ações</th>
             </tr>
           </thead>
           <tbody id="components-tbody">
-            <tr><td class="ps-3 py-3 text-body-secondary small" colspan="5">Carregando...</td></tr>
+            <tr><td class="ps-3 py-3 text-body-secondary small" colspan="4">Carregando...</td></tr>
           </tbody>
         </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Dar Baixa / Movimentar Estoque Rapidamente -->
+  <div class="modal fade" id="quick-movement-modal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+      <div class="modal-content">
+        <form id="quick-movement-form">
+          <div class="modal-header">
+            <h5 class="modal-title h6 d-flex align-items-center gap-2">
+              <i class="bi bi-box-arrow-up-right text-primary"></i>
+              <span id="qm-modal-title">Dar baixa / Movimentar componente</span>
+            </h5>
+            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+          </div>
+          <div class="modal-body">
+            <input type="hidden" id="qm-component-id">
+
+            <!-- Destaque Visual da Gaveta para o Operador -->
+            <div class="lt-drawer-callout mb-3">
+              <div class="d-flex justify-content-between align-items-start flex-wrap gap-2 mb-2">
+                <div>
+                  <div class="small text-body-secondary">Componente selecionado</div>
+                  <div class="fw-bold text-body" id="qm-component-title">—</div>
+                </div>
+                <span class="badge bg-body text-body border" id="qm-current-stock">Estoque: 0 un.</span>
+              </div>
+              <div class="border-top border-primary-subtle pt-2 mt-1">
+                <div class="small fw-semibold text-primary mb-1">
+                  <i class="bi bi-geo-alt-fill me-1"></i> Onde retirar / guardar:
+                </div>
+                <div id="qm-location-badges" class="d-flex flex-wrap gap-1"></div>
+              </div>
+            </div>
+
+            <div class="row g-2">
+              <div class="col-6">
+                <label class="form-label small text-body-secondary">Operação</label>
+                <select id="qm-type" class="form-select form-select-sm">
+                  <option value="SAIDA" selected>Saída (Dar baixa)</option>
+                  <option value="ENTRADA">Entrada (Reposição)</option>
+                </select>
+              </div>
+              <div class="col-6">
+                <label class="form-label small text-body-secondary">Quantidade</label>
+                <input type="number" id="qm-quantity" class="form-control form-control-sm" min="1" value="1" required>
+              </div>
+              <div class="col-12">
+                <label class="form-label small text-body-secondary">Motivo</label>
+                <select id="qm-reason" class="form-select form-select-sm"></select>
+              </div>
+              <div class="col-12">
+                <label class="form-label small text-body-secondary">Observações (opcional)</label>
+                <input type="text" id="qm-notes" class="form-control form-control-sm" placeholder="Ex.: Bancada 02 / Aula prática">
+              </div>
+            </div>
+
+            <div id="qm-error" class="alert alert-danger py-2 small mt-3 mb-0 d-none"></div>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button>
+            <button type="submit" id="qm-submit-btn" class="btn btn-sm btn-primary">
+              <i class="bi bi-check2-circle me-1"></i> Confirmar movimentação
+            </button>
+          </div>
+        </form>
       </div>
     </div>
   </div>
