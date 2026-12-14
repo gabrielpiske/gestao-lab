@@ -579,4 +579,87 @@ describe("LabTrack Firestore Security Rules", () => {
       })
     );
   });
+
+  it("protege a coleção cabinets com leitura para ativos, escrita restrita a Docente/Admin e validação de esquema", async () => {
+    const adminDb = testEnv.authenticatedContext("admin-1").firestore();
+    const docenteDb = testEnv.authenticatedContext("docente-1").firestore();
+    const alunoDb = testEnv.authenticatedContext("aluno-1").firestore();
+    const visitanteDb = testEnv.authenticatedContext("visitante-1").firestore();
+    const inativoDb = testEnv.authenticatedContext("inativo-1").firestore();
+    const unauthDb = testEnv.unauthenticatedContext().firestore();
+    const now = Timestamp.now();
+
+    const validCabinet = {
+      name: "Armário 1",
+      kind: "ARMARIO",
+      slotPrefix: "PRATELEIRA",
+      startNumber: 1,
+      totalSlots: 6,
+      columns: 3,
+      sortOrder: 10,
+      isDefaultDrawerUnit: false,
+      description: "Armário de instrumentação",
+      createdBy: "docente-1",
+      createdByName: "Prof. Gabriel",
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    // DOCENTE e ADMIN podem criar móvel válido
+    await assertSucceeds(setDoc(doc(docenteDb, "cabinets", "cab-1"), validCabinet));
+    await assertSucceeds(
+      setDoc(doc(adminDb, "cabinets", "cab-default"), {
+        ...validCabinet,
+        name: "Gaveteiro Principal",
+        kind: "GAVETEIRO",
+        slotPrefix: "GAVETA",
+        totalSlots: 72,
+        columns: 8,
+        isDefaultDrawerUnit: true,
+        createdBy: "admin-1",
+      })
+    );
+
+    // Todos os perfis ativos (inclusive ALUNO e VISITANTE) podem consultar os armários
+    await assertSucceeds(getDoc(doc(alunoDb, "cabinets", "cab-1")));
+    await assertSucceeds(getDoc(doc(visitanteDb, "cabinets", "cab-1")));
+
+    // Não autenticado e conta inativa são bloqueados
+    await assertFails(getDoc(doc(unauthDb, "cabinets", "cab-1")));
+    await assertFails(getDoc(doc(inativoDb, "cabinets", "cab-1")));
+
+    // ALUNO e VISITANTE NÃO podem criar, editar nem excluir armários
+    await assertFails(setDoc(doc(alunoDb, "cabinets", "cab-hack"), validCabinet));
+    await assertFails(setDoc(doc(visitanteDb, "cabinets", "cab-hack2"), validCabinet));
+    await assertFails(updateDoc(doc(alunoDb, "cabinets", "cab-1"), { totalSlots: 12 }));
+    await assertFails(deleteDoc(doc(alunoDb, "cabinets", "cab-1")));
+
+    // Validação de esquema: rejeita totalSlots fora do limite (1..300) ou tipo inválido
+    await assertFails(
+      setDoc(doc(docenteDb, "cabinets", "cab-invalid-slots"), {
+        ...validCabinet,
+        totalSlots: 999,
+      })
+    );
+    await assertFails(
+      setDoc(doc(docenteDb, "cabinets", "cab-invalid-kind"), {
+        ...validCabinet,
+        kind: "ESTANTE_SOLTA",
+      })
+    );
+
+    // Imutabilidade de createdBy / createdAt em update, mas atualização legítima permitida para DOCENTE
+    await assertFails(
+      updateDoc(doc(docenteDb, "cabinets", "cab-1"), {
+        createdBy: "outro-uid",
+      })
+    );
+    await assertSucceeds(
+      updateDoc(doc(docenteDb, "cabinets", "cab-1"), {
+        totalSlots: 8,
+        updatedAt: Timestamp.now(),
+      })
+    );
+    await assertSucceeds(deleteDoc(doc(docenteDb, "cabinets", "cab-1")));
+  });
 });

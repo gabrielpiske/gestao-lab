@@ -17,6 +17,11 @@ import {
   connectFirestoreEmulator,
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
+const isLocalhost = ["localhost", "127.0.0.1"].includes(window.location.hostname);
+if (isLocalhost && new URLSearchParams(window.location.search).get("emulator") === "1") {
+  localStorage.setItem("USE_FIREBASE_EMULATOR", "true");
+}
+
 const useEmulator =
   Boolean(window.USE_FIREBASE_EMULATOR) ||
   localStorage.getItem("USE_FIREBASE_EMULATOR") === "true";

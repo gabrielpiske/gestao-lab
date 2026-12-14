@@ -6,6 +6,7 @@ import { getMyActiveLoans, returnLoan, returnMicrocontrollerLoan, returnKitLoan 
 const NAV_ITEMS = [
   { key: "dashboard", href: "index.html", label: "Dashboard", icon: "bi-speedometer2" },
   { key: "kits", href: "kits.html", label: "Kits de Aulas", icon: "bi-box-seam-fill" },
+  { key: "cabinets", href: "cabinets.html", label: "Armários", icon: "bi-grid-3x3-gap" },
   { key: "components", href: "components.html", label: "Componentes", icon: "bi-cpu" },
   { key: "microcontrollers", href: "microcontrollers.html", label: "Microcontroladores", icon: "bi-motherboard" },
   { key: "tools", href: "tools.html", label: "Equipamentos e Ferramentas", icon: "bi-tools" },

@@ -2,6 +2,7 @@
 import { requireAuth } from "./auth-guard.js";
 import { renderLayout } from "./nav.js";
 import {
+  listCabinets,
   listTools,
   getTool,
   createTool,
@@ -14,6 +15,7 @@ import {
 import {
   escapeHtml,
   debounce,
+  getQueryParam,
   showSuccess,
   showError,
   formatDate,
@@ -23,6 +25,7 @@ import {
   TOOL_CATEGORIES,
   getToolCategoryLabel,
   formatToolLocation,
+  parseSlotToken,
 } from "./utils.js";
 
 const user = await requireAuth();
@@ -58,12 +61,20 @@ const grid = document.getElementById("tools-grid");
 let loanTargetToolId = null;
 let toolSaveMode = "NEXT";
 
+await populateCabinetDatalist();
 await loadTools();
+
+if (isFaculty && getQueryParam("new") === "1") {
+  openNewToolModal({
+    cabinet: getQueryParam("cabinet") || "",
+    shelf: getQueryParam("shelf") || "",
+  });
+}
 
 searchInput.addEventListener("input", debounce(loadTools, 250));
 categoryFilterSelect.addEventListener("change", loadTools);
 statusSelect.addEventListener("change", loadTools);
-document.getElementById("new-tool-btn").addEventListener("click", openNewToolModal);
+document.getElementById("new-tool-btn").addEventListener("click", () => openNewToolModal());
 toolSaveCloseBtn?.addEventListener("click", () => {
   toolSaveMode = "CLOSE";
   toolForm.requestSubmit();
@@ -161,8 +172,13 @@ function renderToolCard(tool) {
     `<span class="badge bg-info-subtle text-info-emphasis border border-info-subtle"><i class="bi bi-shield-check me-1"></i>${escapeHtml(conditionInfo)}</span>`
   );
   if (tool.location) {
+    const params = new URLSearchParams();
+    const cabName = tool.cabinet || (tool.location.includes("·") ? tool.location.split("·")[0].trim() : tool.location);
+    const slotTok = parseSlotToken(tool.shelfOrDrawer || "");
+    if (cabName) params.set("cabinet", cabName);
+    if (slotTok) params.set("slot", slotTok);
     tags.push(
-      `<span class="lt-drawer-badge" style="font-size: 0.72rem; padding: 0.14rem 0.5rem;"><i class="bi bi-geo-alt-fill"></i>${escapeHtml(tool.location)}</span>`
+      `<a href="cabinets.html?${params.toString()}" class="lt-drawer-badge" style="font-size: 0.72rem; padding: 0.14rem 0.5rem;" title="Abrir na visão de armários"><i class="bi bi-geo-alt-fill"></i>${escapeHtml(tool.location)}</a>`
     );
   }
 
@@ -238,10 +254,30 @@ function renderToolCard(tool) {
     </div>`;
 }
 
-function openNewToolModal() {
+async function populateCabinetDatalist() {
+  try {
+    const cabinets = await listCabinets();
+    const datalist = document.getElementById("tool-cabinet-list");
+    if (!datalist || cabinets.length === 0) return;
+    const existing = new Set(
+      Array.from(datalist.querySelectorAll("option")).map((o) => o.value.trim().toLowerCase())
+    );
+    for (const cab of cabinets) {
+      if (cab.name && !existing.has(cab.name.trim().toLowerCase())) {
+        datalist.insertAdjacentHTML("beforeend", `<option value="${escapeHtml(cab.name)}"></option>`);
+      }
+    }
+  } catch (err) {
+    console.warn("Não foi possível carregar lista de armários:", err);
+  }
+}
+
+function openNewToolModal(prefill = {}) {
   toolForm.reset();
   document.getElementById("tool-id").value = "";
   document.getElementById("tool-condition").value = "BOM";
+  if (prefill.cabinet) document.getElementById("tool-cabinet").value = prefill.cabinet;
+  if (prefill.shelf) document.getElementById("tool-shelf").value = prefill.shelf;
   document.getElementById("tool-modal-title").textContent = "Nova ferramenta";
   toolSaveCloseBtn?.classList.remove("d-none");
   toolSubmitBtn.innerHTML = `<i class="bi bi-check2-circle me-1"></i> Salvar e cadastrar próxima`;

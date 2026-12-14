@@ -105,7 +105,15 @@ async function refreshDrawerOptions() {
   }
 }
 
-function renderLocationBadgesHtml(comp) {
+function buildCabinetDeepLink(cabinetName, slotToken) {
+  const params = new URLSearchParams();
+  if (cabinetName) params.set("cabinet", cabinetName);
+  if (slotToken) params.set("slot", slotToken);
+  const qs = params.toString();
+  return qs ? `cabinets.html?${qs}` : "cabinets.html";
+}
+
+function renderLocationBadgesHtml(comp, { interactive = false } = {}) {
   const drawers = Array.isArray(comp.drawers) && comp.drawers.length > 0
     ? comp.drawers
     : /gav/i.test(comp.location || "")
@@ -114,15 +122,36 @@ function renderLocationBadgesHtml(comp) {
 
   const badges = [];
   if (comp.cabinet) {
-    badges.push(`<span class="lt-cabinet-badge"><i class="bi bi-archive"></i> ${escapeHtml(comp.cabinet)}</span>`);
+    if (interactive) {
+      const href = buildCabinetDeepLink(comp.cabinet, drawers[0] || "");
+      badges.push(
+        `<a href="${href}" class="lt-cabinet-badge" title="Abrir ${escapeHtml(comp.cabinet)} na visão de armários"><i class="bi bi-archive"></i> ${escapeHtml(comp.cabinet)}</a>`
+      );
+    } else {
+      badges.push(`<span class="lt-cabinet-badge"><i class="bi bi-archive"></i> ${escapeHtml(comp.cabinet)}</span>`);
+    }
   }
   if (drawers.length > 0) {
     for (const d of drawers) {
       const label = /^\d+[A-Z]?$/.test(d) ? `Gaveta ${d}` : d;
-      badges.push(`<span class="lt-drawer-badge"><i class="bi bi-inboxes-fill"></i> ${escapeHtml(label)}</span>`);
+      if (interactive) {
+        const href = buildCabinetDeepLink(comp.cabinet || "", d);
+        badges.push(
+          `<a href="${href}" class="lt-drawer-badge" title="Abrir ${escapeHtml(label)} na visão de armários"><i class="bi bi-inboxes-fill"></i> ${escapeHtml(label)}</a>`
+        );
+      } else {
+        badges.push(`<span class="lt-drawer-badge"><i class="bi bi-inboxes-fill"></i> ${escapeHtml(label)}</span>`);
+      }
     }
   } else if (comp.location) {
-    badges.push(`<span class="lt-cabinet-badge"><i class="bi bi-geo-alt"></i> ${escapeHtml(comp.location)}</span>`);
+    if (interactive) {
+      const href = buildCabinetDeepLink(comp.location, "");
+      badges.push(
+        `<a href="${href}" class="lt-cabinet-badge" title="Ver na visão de armários"><i class="bi bi-geo-alt"></i> ${escapeHtml(comp.location)}</a>`
+      );
+    } else {
+      badges.push(`<span class="lt-cabinet-badge"><i class="bi bi-geo-alt"></i> ${escapeHtml(comp.location)}</span>`);
+    }
   }
 
   return badges.length > 0 ? `<div class="d-flex flex-wrap gap-1">${badges.join("")}</div>` : `<span class="text-body-secondary">—</span>`;
@@ -176,7 +205,7 @@ async function loadComponents() {
             </div>
             ${metaParts.length > 0 ? `<div class="text-body-secondary" style="font-size: 0.75rem;">${metaParts.join(" · ")}</div>` : ""}
           </td>
-          <td>${renderLocationBadgesHtml(c)}</td>
+          <td>${renderLocationBadgesHtml(c, { interactive: true })}</td>
           <td>${qtyBadge}</td>
           <td class="pe-3 text-end">
             <div class="d-inline-flex align-items-center gap-1">

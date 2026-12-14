@@ -21,7 +21,7 @@
 | Hospedagem | Vercel; alternativa Firebase Hosting |
 | Regras, índices e testes | `firestore.rules`, `firestore.indexes.json`, Firebase CLI e pasta isolada `tests/` |
 
-Sirva a pasta por HTTP para testes locais. Para configuração real no `vercel dev` ou produção, defina as variáveis listadas em `.env.example`; elas não devem ser versionadas. Em produção, `js/firebase-config.js` chama `GET /api/firebase-config`. Para desenvolvimento local com emuladores (sem depender da Vercel), defina `window.USE_FIREBASE_EMULATOR = true` ou `localStorage.setItem("USE_FIREBASE_EMULATOR", "true")`: `js/firebase-config.js` detecta a flag antes da requisição HTTP e conecta `auth`, `secondaryAuth` e `db` aos emuladores locais (`9099` e `8080`).
+Sirva a pasta por HTTP para testes locais. Para configuração real no `vercel dev` ou produção, defina as variáveis listadas em `.env.example`; elas não devem ser versionadas. Em produção, `js/firebase-config.js` chama `GET /api/firebase-config`. Para desenvolvimento local com emuladores (sem depender da Vercel), acesse `http://127.0.0.1:5000/login.html?emulator=1` em `localhost`/`127.0.0.1` ou defina `window.USE_FIREBASE_EMULATOR = true` / `localStorage.setItem("USE_FIREBASE_EMULATOR", "true")`: `js/firebase-config.js` detecta a flag antes da requisição HTTP e conecta `auth`, `secondaryAuth` e `db` aos emuladores locais (`9099` e `8080`).
 
 ## Estrutura e páginas
 
@@ -30,6 +30,7 @@ gestao-lab/
 ├── index.html                 # Dashboard (KPIs, estoque crítico e empréstimos/kits atrasados)
 ├── login.html / register.html # Entrada, recuperação de senha e auto-cadastro Firebase
 ├── kits.html                  # Kits de aulas práticas (1-clique e devolução com baixa/avaria)
+├── cabinets.html              # Visualização espacial de armários e gaveteiros numerados (componentes + ferramentas)
 ├── components.html            # Catálogo padronizado por gaveta, filtro/ordenação por gaveta e modal de baixa rápida
 ├── component-form.html        # Cadastro padronizado (modo inventário contínuo, prévia ao vivo e anti-duplicidade)
 ├── movements.html             # Histórico de entradas e saídas de estoque com especificação e gaveta
@@ -61,6 +62,7 @@ gestao-lab/
 | Coleção | Função e campos-chave |
 | --- | --- |
 | `users` | Perfil: `name`, `email`, `role`, `active`, `createdAt`; ID é o UID do Auth. |
+| `cabinets` | Móveis físicos configuráveis (`GAVETEIRO` ou `ARMARIO`): `name`, `kind`, `slotPrefix` (`GAVETA`/`PRATELEIRA`/`DIVISORIA`), `startNumber`, `totalSlots` (1..300), `columns`, `isDefaultDrawerUnit`, `description` e `sortOrder`. |
 | `componentTypes` | Tipos configuráveis e presets (`presetKey`): `name`, `description`, `icon`, `attributes[]` (com opções e flag `sticky`). |
 | `components` | Inventário padronizado: `componentTypeId`, `componentTypeName`, `name` (especificação gerada automaticamente), `markingCode`, `searchTokens`, `cabinet`, `drawers[]`, `primaryDrawer`, `location`, `internalCode`, `manufacturer`, `quantity`, `minQuantity` e `critical`. |
 | `stockMovements` | Auditoria imutável de entradas/saídas: componente (`componentId`, `componentTypeName`, `componentName`, `componentLocation`), `type`, `reason`, `quantity`, `userId`, `userName` e `occurredAt`. |
@@ -80,7 +82,8 @@ Estados operacionais de item emprestável (`tools` e `microcontrollers`): `DISPO
 - `seedStandardComponentTypes()` em `js/data.js` (acionado em `admin-types.html` por `ADMIN`) semeia de forma idempotente as 10 categorias padronizadas do laboratório (`Resistor`, `Capacitor`, `Potenciômetro / Trimpot`, `Circuito Integrado`, `Transistor / Tiristor`, `Regulador de Tensão`, `Diodo / Retificador`, `LED / Display`, `Sensor / Módulo / Atuador` e `Chave / Conector / Passivo Diverso`).
 - `buildComponentStandardization()` em `js/catalog-standards.js` gera automaticamente a especificação (`name`, ex.: `Eletrolítico · 100 µF · 25V`, `1,5 kΩ · 1/4W · 5%`, `LM358N · AmpOp / Comparador · DIP-8`), decodifica notações de engenharia (`1k5`, `4R7`) e códigos comerciais/EIA de capacitores (`104K`, `2A104J`, `473K250V`, `µ22K63`), normaliza Part Numbers de CIs e gera `searchTokens` equivalentes.
 - A localização física de componentes combina `cabinet` (opcional) + `drawers[]` (uma ou múltiplas gavetas numeradas, ex.: `["20", "30"]` -> `Gavetas 20, 30`), com filtro e ordenação numérica por gaveta (`primaryDrawer`) e destaque visual no modal de baixa rápida em `components.html`, nos Kits, na Busca Global e no Histórico.
-- `component-form.html` e `tools.html` oferecem modo de cadastro contínuo (**Salvar e cadastrar próximo/próxima**), preservando tipo/categoria, atributos fixos (`sticky`) e gaveta/armário atual, com verificação anti-duplicidade e atalho `+1 Gaveta`.
+- `cabinets.html` (`js/cabinets.js` + `buildCabinetInventoryMap()` em `js/catalog-standards.js`) apresenta a estante interativa de **Armários e Gaveteiros** do laboratório: funciona imediatamente por autodescoberta (incluindo o **Gaveteiro Principal** numerado de `1` a `72` e armários usados em `components` e `tools`) e permite que `DOCENTE`/`ADMIN` cadastrem ou personalizem móveis na coleção `cabinets` (com trava contra exclusão de móveis ocupados). Ao abrir um móvel, exibe toda a sequência numerada (posições ocupadas, críticas e livres) e, ao clicar em um número, abre o painel lateral com os componentes (baixa/reposição rápida) e equipamentos (empréstimo/devolução), além de atalhos diretos para cadastrar novo componente ou ferramenta já naquele espaço.
+- `component-form.html` e `tools.html` oferecem modo de cadastro contínuo (**Salvar e cadastrar próximo/próxima**), preservando tipo/categoria, atributos fixos (`sticky`) e gaveta/armário atual, com verificação anti-duplicidade, atalho `+1 Gaveta` e pré-preenchimento via querystring (`?cabinet=...&drawer=...` e `?new=1&cabinet=...&shelf=...`).
 
 ### Estoque e Kits de Aulas Práticas
 
@@ -109,9 +112,9 @@ Travas de integridade impedem:
 | Papel | Permissão |
 | --- | --- |
 | `ADMIN` | Governança completa (`componentTypes`, `users`, `admin-history`) e todas as operações do acervo. Não pode rebaixar, desativar ou excluir a própria conta. |
-| `DOCENTE` | Autonomia de bancada: criar, editar, mudar status operacional e excluir componentes, ferramentas, placas e kits; movimentar estoque; retirar e devolver empréstimos/kits próprios ou de alunos. |
-| `ALUNO` | Retirar e devolver seus próprios empréstimos/kits (100% ou com baixa/avaria) e registrar movimentações manuais avulsas de estoque (`ENTRADA`/`SAIDA`). Visualiza componentes em modo leitura; não cria, edita nem exclui itens do catálogo ou kits. |
-| `VISITANTE` | Somente consulta do catálogo (`componentTypes`, `components` em modo leitura, `tools`, `microcontrollers`, `kits`). Sem acesso a `stockMovements` ou históricos/identidades de empréstimos de terceiros. |
+| `DOCENTE` | Autonomia de bancada: criar, editar, mudar status operacional e excluir componentes, ferramentas, placas, kits e armários (`cabinets`); movimentar estoque; retirar e devolver empréstimos/kits próprios ou de alunos. |
+| `ALUNO` | Retirar e devolver seus próprios empréstimos/kits (100% ou com baixa/avaria) e registrar movimentações manuais avulsas de estoque (`ENTRADA`/`SAIDA`). Visualiza armários e componentes em modo leitura; não cria, edita nem exclui itens do catálogo, armários ou kits. |
+| `VISITANTE` | Somente consulta do catálogo (`cabinets`, `componentTypes`, `components` em modo leitura, `tools`, `microcontrollers`, `kits`). Sem acesso a `stockMovements` ou históricos/identidades de empréstimos de terceiros. |
 
 ## Segurança e configuração
 
@@ -139,7 +142,7 @@ npm.cmd --prefix tests run check
 # Testes automatizados completos (unitários + firestore.rules nos 4 perfis via Firestore Emulator)
 Set-Location tests; npm.cmd test
 
-# Utilitário CLI de limpeza seletiva de fim de ciclo (padrão em modo simulação/dry-run; preserva users e microcontrollers)
+# Utilitário CLI de limpeza seletiva de fim de ciclo (padrão em modo simulação/dry-run; preserva users, cabinets e microcontrollers)
 node tests/cleanup-cycle.mjs --project <PROJECT_ID>
 ```
 

@@ -776,6 +776,508 @@ a {
   padding: 0.75rem 1rem;
 }
 
+/* Badges clicáveis de localização nas tabelas e cards */
+a.lt-drawer-badge,
+a.lt-cabinet-badge {
+  text-decoration: none;
+  transition:
+    background-color var(--lt-duration) var(--lt-ease),
+    border-color var(--lt-duration) var(--lt-ease),
+    color var(--lt-duration) var(--lt-ease),
+    transform var(--lt-duration) var(--lt-ease);
+}
+
+a.lt-drawer-badge:hover,
+a.lt-cabinet-badge:hover {
+  border-color: var(--lt-primary);
+  color: var(--lt-primary);
+  transform: translateY(-1px);
+}
+
+/* ====================================================
+   VISUALIZAÇÃO ESPACIAL DE ARMÁRIOS E GAVETEIROS
+==================================================== */
+
+/* Controle segmentado para filtro de espaços (sem parede de botões) */
+.lt-segmented-control {
+  display: inline-flex;
+  align-items: center;
+  background-color: var(--lt-surface-subtle);
+  border: 1px solid var(--lt-border);
+  border-radius: var(--lt-radius-sm);
+  padding: 0.2rem;
+  gap: 0.15rem;
+  flex-wrap: wrap;
+}
+
+.lt-segmented-control input[type="radio"] {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.lt-segmented-control label {
+  cursor: pointer;
+  padding: 0.32rem 0.7rem;
+  border-radius: 6px;
+  font-size: var(--lt-text-sm);
+  font-weight: 500;
+  color: var(--lt-text-muted);
+  user-select: none;
+  transition:
+    background-color var(--lt-duration) var(--lt-ease),
+    color var(--lt-duration) var(--lt-ease),
+    box-shadow var(--lt-duration) var(--lt-ease);
+}
+
+.lt-segmented-control label:hover {
+  color: var(--lt-text);
+}
+
+.lt-segmented-control input[type="radio"]:checked + label {
+  background-color: var(--lt-card-bg);
+  color: var(--lt-primary);
+  font-weight: 600;
+  box-shadow: var(--lt-shadow-sm);
+}
+
+.lt-segmented-control input[type="radio"]:focus-visible + label {
+  outline: 2px solid var(--lt-primary);
+  outline-offset: 1px;
+}
+
+/* Estante superior de Armários e Gaveteiros */
+.lt-cabinet-shelf-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(248px, 1fr));
+  gap: 0.9rem;
+}
+
+.lt-cabinet-card {
+  appearance: none;
+  width: 100%;
+  text-align: left;
+  background-color: var(--lt-card-bg);
+  border: 1px solid var(--lt-border);
+  border-radius: var(--lt-radius);
+  padding: 1rem 1.05rem;
+  color: var(--lt-text);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  box-shadow: var(--lt-shadow-sm);
+  transition:
+    border-color var(--lt-duration) var(--lt-ease),
+    box-shadow var(--lt-duration) var(--lt-ease),
+    transform var(--lt-duration) var(--lt-ease),
+    background-color var(--lt-duration) var(--lt-ease);
+}
+
+.lt-cabinet-card:hover {
+  border-color: var(--lt-primary-border);
+  box-shadow: var(--lt-shadow);
+  transform: translateY(-2px);
+}
+
+.lt-cabinet-card:focus-visible {
+  outline: none;
+  border-color: var(--lt-primary);
+  box-shadow: 0 0 0 3px var(--lt-focus-ring);
+}
+
+.lt-cabinet-card.is-open {
+  border-color: var(--lt-primary);
+  background-color: var(--lt-surface-subtle);
+  box-shadow: 0 0 0 2px var(--lt-primary-soft), var(--lt-shadow);
+}
+
+.lt-cabinet-card.has-search-hits {
+  border-color: var(--lt-primary);
+}
+
+/* Silhueta arquitetônica do móvel (Armário de Portas vs Gaveteiro) */
+.lt-cabinet-facade {
+  height: 76px;
+  border-radius: var(--lt-radius-sm);
+  background-color: var(--lt-surface-subtle);
+  border: 1px solid var(--lt-border);
+  padding: 0.4rem;
+  position: relative;
+  overflow: hidden;
+}
+
+/* Portas duplas de armário com abertura em perspectiva */
+.lt-cabinet-doors {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 3px;
+  height: 100%;
+  perspective: 360px;
+}
+
+.lt-cabinet-door {
+  background-color: var(--lt-card-bg);
+  border: 1px solid var(--lt-border);
+  border-radius: 5px;
+  position: relative;
+  transition:
+    transform 220ms var(--lt-ease),
+    border-color 220ms var(--lt-ease),
+    background-color 220ms var(--lt-ease);
+}
+
+.lt-cabinet-door--left {
+  transform-origin: left center;
+}
+
+.lt-cabinet-door--right {
+  transform-origin: right center;
+}
+
+/* Venezianas de ventilação de armário metálico */
+.lt-cabinet-door::before {
+  content: "";
+  position: absolute;
+  top: 8px;
+  left: 22%;
+  right: 22%;
+  height: 7px;
+  border-top: 2px solid var(--lt-border);
+  border-bottom: 2px solid var(--lt-border);
+  opacity: 0.7;
+}
+
+/* Puxadores verticais das portas */
+.lt-cabinet-door::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  width: 3px;
+  height: 18px;
+  margin-top: -9px;
+  border-radius: 99px;
+  background-color: var(--lt-text-muted);
+  opacity: 0.65;
+  transition: background-color var(--lt-duration) var(--lt-ease);
+}
+
+.lt-cabinet-door--left::after {
+  right: 7px;
+}
+
+.lt-cabinet-door--right::after {
+  left: 7px;
+}
+
+.lt-cabinet-card.is-open .lt-cabinet-facade {
+  background-color: var(--lt-primary-soft);
+  border-color: var(--lt-primary-border);
+}
+
+.lt-cabinet-card.is-open .lt-cabinet-door--left {
+  transform: rotateY(-28deg) scaleX(0.86);
+  border-color: var(--lt-primary-border);
+}
+
+.lt-cabinet-card.is-open .lt-cabinet-door--right {
+  transform: rotateY(28deg) scaleX(0.86);
+  border-color: var(--lt-primary-border);
+}
+
+.lt-cabinet-card.is-open .lt-cabinet-door::after {
+  background-color: var(--lt-primary);
+  opacity: 1;
+}
+
+/* Mini-matriz de gaveteiro na fachada do card */
+.lt-cabinet-mini-matrix {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  grid-template-rows: repeat(3, 1fr);
+  gap: 3px;
+  height: 100%;
+}
+
+.lt-mini-drawer {
+  border-radius: 3px;
+  border: 1px solid var(--lt-border);
+  background-color: var(--lt-card-bg);
+  position: relative;
+}
+
+.lt-mini-drawer.is-filled {
+  background-color: var(--lt-primary-soft);
+  border-color: var(--lt-primary-border);
+}
+
+.lt-mini-drawer.is-alert {
+  background-color: rgba(239, 68, 68, 0.16);
+  border-color: rgba(239, 68, 68, 0.45);
+}
+
+.lt-mini-drawer.is-hit {
+  background-color: var(--lt-primary);
+  border-color: var(--lt-primary);
+}
+
+/* Barra de ocupação do móvel */
+.lt-occupancy-rail {
+  height: 5px;
+  width: 100%;
+  background-color: var(--lt-border-subtle);
+  border-radius: 99px;
+  overflow: hidden;
+}
+
+.lt-occupancy-fill {
+  height: 100%;
+  background-color: var(--lt-primary);
+  border-radius: 99px;
+  transition: width 220ms var(--lt-ease);
+}
+
+/* Palco do Armário Aberto (Interior do Móvel) */
+.lt-cabinet-stage {
+  background-color: var(--lt-card-bg);
+  border: 2px solid var(--lt-border);
+  border-radius: var(--lt-radius-lg);
+  box-shadow: var(--lt-shadow);
+  overflow: hidden;
+}
+
+.lt-cabinet-stage-header {
+  background-color: var(--lt-surface-subtle);
+  border-bottom: 1px solid var(--lt-border);
+  padding: 1rem 1.25rem;
+}
+
+.lt-cabinet-stage-body {
+  padding: 1.15rem 1.25rem;
+  background-image:
+    linear-gradient(to right, var(--lt-grid-line) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--lt-grid-line) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+/* Grade de Gavetas / Prateleiras / Divisórias numeradas */
+.lt-slot-grid {
+  --lt-cols: 8;
+  display: grid;
+  grid-template-columns: repeat(var(--lt-cols), minmax(0, 1fr));
+  gap: 0.55rem;
+}
+
+.lt-slot-grid.lt-slot-grid--cabinet {
+  gap: 0.75rem;
+}
+
+@media (max-width: 1199.98px) {
+  .lt-slot-grid {
+    grid-template-columns: repeat(min(var(--lt-cols), 6), minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 991.98px) {
+  .lt-slot-grid {
+    grid-template-columns: repeat(min(var(--lt-cols), 4), minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 575.98px) {
+  .lt-slot-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.45rem;
+  }
+  .lt-slot-grid.lt-slot-grid--cabinet {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* Célula individual (Gaveta ou Divisória clicável) */
+.lt-slot-tile {
+  appearance: none;
+  width: 100%;
+  min-height: 78px;
+  padding: 0.48rem 0.52rem 0.5rem;
+  border-radius: var(--lt-radius-sm);
+  border: 1px solid var(--lt-border);
+  background-color: var(--lt-card-bg);
+  color: var(--lt-text);
+  text-align: left;
+  cursor: pointer;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 0.28rem;
+  box-shadow: var(--lt-shadow-sm);
+  transition:
+    transform var(--lt-duration) var(--lt-ease),
+    border-color var(--lt-duration) var(--lt-ease),
+    background-color var(--lt-duration) var(--lt-ease),
+    box-shadow var(--lt-duration) var(--lt-ease);
+}
+
+.lt-slot-grid--cabinet .lt-slot-tile {
+  min-height: 94px;
+  padding: 0.65rem 0.75rem;
+}
+
+/* Puxador físico no topo da gaveta */
+.lt-slot-handle {
+  width: 38%;
+  max-width: 36px;
+  height: 4px;
+  border-radius: 99px;
+  background-color: var(--lt-border);
+  margin: 0 auto 0.1rem;
+  transition:
+    background-color var(--lt-duration) var(--lt-ease),
+    width var(--lt-duration) var(--lt-ease);
+}
+
+/* Trilho inferior de prateleira para armários de portas */
+.lt-slot-grid--cabinet .lt-slot-tile::after {
+  content: "";
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 0;
+  height: 3px;
+  border-radius: 3px 3px 0 0;
+  background-color: var(--lt-border);
+}
+
+.lt-slot-tile:hover {
+  border-color: var(--lt-primary);
+  transform: translateY(-2px);
+  box-shadow: var(--lt-shadow);
+}
+
+.lt-slot-tile:hover .lt-slot-handle {
+  background-color: var(--lt-primary);
+  width: 48%;
+}
+
+.lt-slot-tile:focus-visible {
+  outline: none;
+  border-color: var(--lt-primary);
+  box-shadow: 0 0 0 3px var(--lt-focus-ring);
+}
+
+/* Estado: Espaço Vazio / Livre */
+.lt-slot-tile.is-empty {
+  background-color: var(--lt-surface-subtle);
+  border-style: dashed;
+  box-shadow: none;
+}
+
+.lt-slot-tile.is-empty .lt-slot-number {
+  color: var(--lt-text-muted);
+}
+
+/* Estado: Ocupado */
+.lt-slot-tile.is-occupied .lt-slot-handle {
+  background-color: var(--lt-primary-border);
+}
+
+/* Estado: Alerta (estoque crítico / sem estoque / manutenção) */
+.lt-slot-tile.is-alert {
+  border-color: rgba(239, 68, 68, 0.5);
+  background-color: rgba(239, 68, 68, 0.05);
+}
+
+.lt-slot-tile.is-alert .lt-slot-handle {
+  background-color: var(--lt-danger);
+}
+
+/* Estado: Encontrado na busca em tempo real */
+.lt-slot-tile.is-search-hit {
+  border-color: var(--lt-primary);
+  background-color: var(--lt-primary-soft);
+  box-shadow: 0 0 0 2px var(--lt-primary-border), var(--lt-shadow);
+}
+
+.lt-slot-tile.is-search-hit .lt-slot-handle {
+  background-color: var(--lt-primary);
+}
+
+/* Estado: Gaveta aberta no painel lateral */
+.lt-slot-tile.is-selected {
+  border-color: var(--lt-primary);
+  background-color: var(--lt-primary-soft);
+  transform: translateY(-3px);
+  box-shadow: 0 0 0 3px var(--lt-focus-ring), var(--lt-shadow);
+}
+
+.lt-slot-tile.is-dimmed {
+  opacity: 0.34;
+}
+
+.lt-slot-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.25rem;
+  width: 100%;
+}
+
+.lt-slot-number {
+  font-family: var(--lt-font-display);
+  font-weight: 700;
+  font-size: var(--lt-text-body);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.15;
+  color: var(--lt-text);
+}
+
+.lt-slot-icons {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.22rem;
+  font-size: var(--lt-text-sm);
+  color: var(--lt-text-muted);
+}
+
+.lt-slot-preview {
+  font-size: var(--lt-text-sm);
+  color: var(--lt-text-muted);
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  width: 100%;
+}
+
+.lt-slot-tile.is-occupied .lt-slot-preview,
+.lt-slot-tile.is-alert .lt-slot-preview {
+  color: var(--lt-text);
+  font-weight: 500;
+}
+
+/* Painel lateral da Gaveta Aberta */
+.lt-slot-offcanvas {
+  --bs-offcanvas-width: 460px;
+  background-color: var(--lt-card-bg);
+  border-left: 1px solid var(--lt-border);
+}
+
+@media (max-width: 575.98px) {
+  .lt-slot-offcanvas {
+    --bs-offcanvas-width: 100vw;
+  }
+}
+
+.lt-drawer-item-row {
+  padding: 0.75rem 0;
+  border-bottom: 1px solid var(--lt-border-subtle);
+}
+
+.lt-drawer-item-row:last-child {
+  border-bottom: 0;
+}
+
 /* ====================================================
    SCROLLBAR
 ==================================================== */

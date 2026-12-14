@@ -136,6 +136,451 @@ export function formatToolLocation({ cabinet, shelfOrDrawer, fallbackLocation } 
   return result.slice(0, 150);
 }
 
+/* ============================== MAPA ESPACIAL DE ARMÁRIOS E GAVETEIROS ============================== */
+
+export const DEFAULT_DRAWER_CABINET_KEY = "__default_drawer_unit__";
+
+export const DEFAULT_DRAWER_CABINET = Object.freeze({
+  key: DEFAULT_DRAWER_CABINET_KEY,
+  name: "Gaveteiro Principal",
+  kind: "GAVETEIRO",
+  slotPrefix: "GAVETA",
+  startNumber: 1,
+  totalSlots: 72,
+  columns: 8,
+  sortOrder: 0,
+  isDefaultDrawerUnit: true,
+  description: "Gavetas numeradas de componentes eletrônicos da bancada.",
+});
+
+/**
+ * Normaliza o nome de um armário para chave única sem acentos e sem zeros à esquerda
+ * em números isolados ("Armário 01" e "armario 1" -> "armario 1").
+ */
+export function normalizeCabinetKey(rawName) {
+  const base = normalizeText(rawName).replace(/\s+/g, " ");
+  if (!base) return "";
+  return base.replace(/\b0+(\d+[a-z]*)\b/g, "$1");
+}
+
+/**
+ * Extrai o identificador curto de gaveta, prateleira ou divisória a partir de texto livre.
+ * Exemplos: "Prateleira 02" -> "2", "Gaveta 04A" -> "4A", "12" -> "12", "Porta Direita" -> "Porta Direita".
+ */
+export function parseSlotToken(rawShelfOrDrawer) {
+  const raw = String(rawShelfOrDrawer || "").trim();
+  if (!raw) return "";
+
+  const prefixedMatch = raw.match(
+    /^(?:gavetas?|gav\.?|prateleiras?|prat\.?|divis[oó]rias?|div\.?|nichos?|espac[oç]s?|n[º°.]?|#)\s*0*(\d+[a-zA-Z]?)$/i
+  );
+  if (prefixedMatch) {
+    return prefixedMatch[1].toUpperCase();
+  }
+
+  const pureAlphaNum = raw.match(/^0*(\d+)([a-zA-Z]*)$/);
+  if (pureAlphaNum) {
+    return `${Number(pureAlphaNum[1])}${pureAlphaNum[2].toUpperCase()}`.slice(0, 24);
+  }
+
+  return raw.replace(/\s+/g, " ").slice(0, 30);
+}
+
+/** Formata o rótulo completo de um espaço numerado ou nomeado dentro de um armário. */
+export function formatCabinetSlotLabel(slotPrefix, token) {
+  if (!token || token === "GERAL") return "Espaço geral";
+  if (/^\d+[A-Z]?$/i.test(token)) {
+    const clean = token.toUpperCase();
+    if (slotPrefix === "PRATELEIRA") return `Prateleira ${clean}`;
+    if (slotPrefix === "DIVISORIA") return `Divisória ${clean}`;
+    return `Gaveta ${clean}`;
+  }
+  return String(token);
+}
+
+function summarizeSlotPreview(components, tools) {
+  const total = components.length + tools.length;
+  if (total === 0) return "Livre";
+
+  if (components.length > 0 && tools.length === 0) {
+    const uniqueTypes = Array.from(
+      new Set(components.map((c) => c.componentTypeName || "Componente").filter(Boolean))
+    );
+    if (components.length === 1) {
+      const single = components[0];
+      return single.name || single.componentTypeName || "1 componente";
+    }
+    if (uniqueTypes.length === 1) {
+      return `${uniqueTypes[0]} (${components.length})`;
+    }
+    return `${components.length} componentes`;
+  }
+
+  if (tools.length > 0 && components.length === 0) {
+    if (tools.length === 1) return tools[0].name || "1 equipamento";
+    return `${tools.length} equipamentos`;
+  }
+
+  return `${components.length} comp. · ${tools.length} equip.`;
+}
+
+/**
+ * Constrói o mapa unificado de Armários e Gaveteiros do laboratório combinando:
+ * - Móveis configurados na coleção `cabinets`
+ * - Gaveteiro Principal padrão (1..72) e armários autodescobertos em `components` e `tools`
+ * - Sequência numerada completa (incluindo espaços vazios/livres) para cada móvel.
+ */
+export function buildCabinetInventoryMap({ cabinets = [], components = [], tools = [] } = {}) {
+  const cabinetMap = new Map();
+  let defaultUnitKey = null;
+
+  const registerCabinetEntry = (cfg, { isConfigured = false } = {}) => {
+    const cleanName = String(cfg.name || "").trim();
+    if (!cleanName) return null;
+
+    const isDefault = Boolean(cfg.isDefaultDrawerUnit);
+    const key = isDefault
+      ? DEFAULT_DRAWER_CABINET_KEY
+      : normalizeCabinetKey(cleanName) || DEFAULT_DRAWER_CABINET_KEY;
+
+    const kind = cfg.kind === "GAVETEIRO" ? "GAVETEIRO" : "ARMARIO";
+    const slotPrefix = ["GAVETA", "PRATELEIRA", "DIVISORIA"].includes(cfg.slotPrefix)
+      ? cfg.slotPrefix
+      : kind === "GAVETEIRO"
+      ? "GAVETA"
+      : "DIVISORIA";
+    const startNumber =
+      Number.isFinite(Number(cfg.startNumber)) && Number(cfg.startNumber) >= 1
+        ? Math.floor(Number(cfg.startNumber))
+        : 1;
+    const totalSlots =
+      Number.isFinite(Number(cfg.totalSlots)) && Number(cfg.totalSlots) >= 1
+        ? Math.min(300, Math.floor(Number(cfg.totalSlots)))
+        : kind === "GAVETEIRO"
+        ? 72
+        : 6;
+    const defaultCols = kind === "GAVETEIRO" ? 8 : 3;
+    const columns =
+      Number.isFinite(Number(cfg.columns)) && Number(cfg.columns) >= 1
+        ? Math.min(16, Math.floor(Number(cfg.columns)))
+        : defaultCols;
+
+    const existing = cabinetMap.get(key);
+    const entry = {
+      key,
+      id: isConfigured ? cfg.id || existing?.id || null : existing?.id || null,
+      isConfigured: isConfigured || Boolean(existing?.isConfigured),
+      isDefaultDrawerUnit: isDefault || Boolean(existing?.isDefaultDrawerUnit),
+      name: cleanName,
+      nameKey: normalizeCabinetKey(cleanName),
+      kind,
+      slotPrefix,
+      startNumber,
+      totalSlots,
+      columns,
+      sortOrder: Number.isFinite(Number(cfg.sortOrder)) ? Number(cfg.sortOrder) : existing?.sortOrder ?? 100,
+      description: String(cfg.description || existing?.description || "").trim(),
+      slotBuckets: existing?.slotBuckets || new Map(),
+      uniqueComponentIds: existing?.uniqueComponentIds || new Set(),
+      uniqueToolIds: existing?.uniqueToolIds || new Set(),
+    };
+
+    cabinetMap.set(key, entry);
+    if (entry.isDefaultDrawerUnit) {
+      defaultUnitKey = key;
+    }
+    return entry;
+  };
+
+  // 1. Registrar móveis configurados no Firestore
+  const sortedConfigured = [...(cabinets || [])].sort(
+    (a, b) => (Number(a.sortOrder ?? 100) - Number(b.sortOrder ?? 100)) || String(a.name || "").localeCompare(String(b.name || ""), "pt-BR", { numeric: true })
+  );
+  for (const cab of sortedConfigured) {
+    registerCabinetEntry(cab, { isConfigured: true });
+  }
+
+  // Se nenhum móvel configurado assumiu o papel de Gaveteiro Principal, garantir o padrão 1..72
+  if (!defaultUnitKey) {
+    const byDefaultName = Array.from(cabinetMap.values()).find(
+      (c) => c.nameKey === normalizeCabinetKey(DEFAULT_DRAWER_CABINET.name)
+    );
+    if (byDefaultName) {
+      byDefaultName.isDefaultDrawerUnit = true;
+      defaultUnitKey = byDefaultName.key;
+    } else {
+      registerCabinetEntry(DEFAULT_DRAWER_CABINET, { isConfigured: false });
+    }
+  }
+
+  const findOrDiscoverCabinet = (rawCabinetName, hint = {}) => {
+    const cleanName = String(rawCabinetName || "").trim();
+    const norm = normalizeCabinetKey(cleanName);
+    if (!norm) return cabinetMap.get(defaultUnitKey);
+
+    // Verifica correspondência direta pela chave ou pelo nome normalizado do gaveteiro padrão
+    if (cabinetMap.has(norm)) return cabinetMap.get(norm);
+    for (const entry of cabinetMap.values()) {
+      if (entry.nameKey === norm) return entry;
+    }
+
+    const isDrawerStyle = Boolean(hint.preferDrawerUnit) || /^gaveteiro/i.test(cleanName);
+    const inferredPrefix =
+      hint.slotPrefix ||
+      (isDrawerStyle ? "GAVETA" : /prat/i.test(hint.rawSlot || "") ? "PRATELEIRA" : "DIVISORIA");
+
+    return registerCabinetEntry(
+      {
+        name: cleanName,
+        kind: isDrawerStyle ? "GAVETEIRO" : "ARMARIO",
+        slotPrefix: inferredPrefix,
+        startNumber: 1,
+        totalSlots: isDrawerStyle ? 24 : 6,
+        columns: isDrawerStyle ? 6 : 3,
+        sortOrder: 500 + cabinetMap.size,
+      },
+      { isConfigured: false }
+    );
+  };
+
+  const addSlotItem = (cabEntry, slotToken, kind, item) => {
+    const token = slotToken || "GERAL";
+    if (!cabEntry.slotBuckets.has(token)) {
+      cabEntry.slotBuckets.set(token, { components: [], tools: [] });
+    }
+    const bucket = cabEntry.slotBuckets.get(token);
+    if (kind === "COMPONENT") {
+      bucket.components.push(item);
+      if (item.id) cabEntry.uniqueComponentIds.add(item.id);
+    } else {
+      bucket.tools.push(item);
+      if (item.id) cabEntry.uniqueToolIds.add(item.id);
+    }
+  };
+
+  const unassignedComponents = [];
+  const unassignedTools = [];
+
+  // 2. Alocar Componentes
+  for (const comp of components || []) {
+    let drawers =
+      Array.isArray(comp.drawers) && comp.drawers.length > 0
+        ? comp.drawers
+        : /gav/i.test(comp.location || "")
+        ? parseDrawersInput(comp.location || "").drawers
+        : [];
+
+    let cabinetName = String(comp.cabinet || "").trim();
+    if (!cabinetName && comp.location) {
+      if (comp.location.includes("·")) {
+        cabinetName = comp.location.split("·")[0].trim();
+      } else if (drawers.length === 0) {
+        cabinetName = comp.location.trim();
+      }
+    }
+
+    if (!cabinetName && drawers.length === 0) {
+      unassignedComponents.push(comp);
+      continue;
+    }
+
+    const targetCab = cabinetName
+      ? findOrDiscoverCabinet(cabinetName, { preferDrawerUnit: drawers.length > 0 })
+      : cabinetMap.get(defaultUnitKey);
+
+    if (drawers.length > 0) {
+      for (const d of drawers) {
+        addSlotItem(targetCab, String(d).trim().toUpperCase(), "COMPONENT", comp);
+      }
+    } else {
+      addSlotItem(targetCab, "GERAL", "COMPONENT", comp);
+    }
+  }
+
+  // 3. Alocar Ferramentas / Equipamentos
+  for (const tool of tools || []) {
+    let cabinetName = String(tool.cabinet || "").trim();
+    let rawShelf = String(tool.shelfOrDrawer || "").trim();
+
+    if (!cabinetName && !rawShelf && tool.location) {
+      if (tool.location.includes("·")) {
+        const parts = tool.location.split("·");
+        cabinetName = parts[0].trim();
+        rawShelf = parts.slice(1).join("·").trim();
+      } else if (/^gaveta\b/i.test(tool.location.trim())) {
+        rawShelf = tool.location.trim();
+      } else {
+        cabinetName = tool.location.trim();
+      }
+    }
+
+    if (!cabinetName && !rawShelf) {
+      unassignedTools.push(tool);
+      continue;
+    }
+
+    const targetCab = cabinetName
+      ? findOrDiscoverCabinet(cabinetName, { rawSlot: rawShelf })
+      : /^gav/i.test(rawShelf)
+      ? cabinetMap.get(defaultUnitKey)
+      : findOrDiscoverCabinet("Bancada / Uso Geral", { rawSlot: rawShelf });
+
+    const token = parseSlotToken(rawShelf) || "GERAL";
+    addSlotItem(targetCab, token, "TOOL", tool);
+  }
+
+  // 4. Construir sequência completa numerada e métricas de cada armário
+  const resultCabinets = Array.from(cabinetMap.values())
+    .sort(
+      (a, b) =>
+        (a.isDefaultDrawerUnit === b.isDefaultDrawerUnit ? 0 : a.isDefaultDrawerUnit ? -1 : 1) ||
+        a.sortOrder - b.sortOrder ||
+        a.name.localeCompare(b.name, "pt-BR", { numeric: true })
+    )
+    .map((cab) => {
+      const start = cab.startNumber;
+      const baseEnd = start + cab.totalSlots - 1;
+      const maxAutoExpand = start + 299;
+
+      let highestInRange = baseEnd;
+      const extraTokens = [];
+      const generatedNumericTokens = new Set();
+
+      for (const token of cab.slotBuckets.keys()) {
+        if (/^\d+$/.test(token)) {
+          const num = parseInt(token, 10);
+          if (num >= start && num <= maxAutoExpand) {
+            if (num > highestInRange) highestInRange = num;
+          } else {
+            extraTokens.push(token);
+          }
+        } else {
+          extraTokens.push(token);
+        }
+      }
+
+      const orderedTokens = [];
+      for (let n = start; n <= highestInRange; n++) {
+        const tok = String(n);
+        generatedNumericTokens.add(tok);
+        orderedTokens.push(tok);
+      }
+
+      // Inserir tokens alfanuméricos (ex.: "12A") logo após seu número base ou ao final, e "GERAL" por último
+      extraTokens.sort((a, b) => {
+        if (a === "GERAL") return 1;
+        if (b === "GERAL") return -1;
+        return a.localeCompare(b, "pt-BR", { numeric: true });
+      });
+
+      for (const ext of extraTokens) {
+        const baseNumMatch = ext.match(/^(\d+)[A-Z]+$/);
+        if (baseNumMatch && generatedNumericTokens.has(baseNumMatch[1])) {
+          const idx = orderedTokens.lastIndexOf(baseNumMatch[1]);
+          orderedTokens.splice(idx + 1, 0, ext);
+        } else {
+          orderedTokens.push(ext);
+        }
+      }
+
+      let occupiedSlotsCount = 0;
+      let emptySlotsCount = 0;
+      const criticalComponentIds = new Set();
+      const borrowedToolIds = new Set();
+      const maintenanceToolIds = new Set();
+
+      const slots = orderedTokens.map((token) => {
+        const bucket = cab.slotBuckets.get(token) || { components: [], tools: [] };
+        const slotComponents = [...bucket.components].sort((a, b) =>
+          formatComponentDisplayName(a).localeCompare(formatComponentDisplayName(b), "pt-BR", {
+            numeric: true,
+          })
+        );
+        const slotTools = [...bucket.tools].sort((a, b) =>
+          String(a.name || "").localeCompare(String(b.name || ""), "pt-BR", { numeric: true })
+        );
+
+        const totalItems = slotComponents.length + slotTools.length;
+        const isEmpty = totalItems === 0;
+        if (isEmpty) emptySlotsCount += 1;
+        else occupiedSlotsCount += 1;
+
+        let criticalComponentsCount = 0;
+        let outOfStockCount = 0;
+        for (const c of slotComponents) {
+          if (c.critical || Number(c.quantity) <= Number(c.minQuantity ?? 0)) {
+            criticalComponentsCount += 1;
+            if (c.id) criticalComponentIds.add(c.id);
+          }
+          if (Number(c.quantity) === 0) outOfStockCount += 1;
+        }
+
+        let borrowedToolsCount = 0;
+        let maintenanceToolsCount = 0;
+        for (const t of slotTools) {
+          if (t.status === "EMPRESTADA") {
+            borrowedToolsCount += 1;
+            if (t.id) borrowedToolIds.add(t.id);
+          } else if (t.status === "MANUTENCAO" || t.status === "INDISPONIVEL") {
+            maintenanceToolsCount += 1;
+            if (t.id) maintenanceToolIds.add(t.id);
+          }
+        }
+
+        const hasAlert = criticalComponentsCount > 0 || maintenanceToolsCount > 0;
+        const state = isEmpty ? "EMPTY" : hasAlert ? "ALERT" : "OCCUPIED";
+
+        return {
+          token,
+          shortNumber: token === "GERAL" ? "Geral" : token,
+          label: formatCabinetSlotLabel(cab.slotPrefix, token),
+          isEmpty,
+          state,
+          hasAlert,
+          totalItems,
+          components: slotComponents,
+          tools: slotTools,
+          criticalComponentsCount,
+          outOfStockCount,
+          borrowedToolsCount,
+          maintenanceToolsCount,
+          previewText: summarizeSlotPreview(slotComponents, slotTools),
+        };
+      });
+
+      return {
+        key: cab.key,
+        id: cab.id,
+        isConfigured: cab.isConfigured,
+        isDefaultDrawerUnit: cab.isDefaultDrawerUnit,
+        name: cab.name,
+        kind: cab.kind,
+        slotPrefix: cab.slotPrefix,
+        startNumber: cab.startNumber,
+        totalSlots: slots.length,
+        configuredTotalSlots: cab.totalSlots,
+        columns: cab.columns,
+        sortOrder: cab.sortOrder,
+        description: cab.description,
+        occupiedSlotsCount,
+        emptySlotsCount,
+        componentCount: cab.uniqueComponentIds.size,
+        toolCount: cab.uniqueToolIds.size,
+        totalUniqueItems: cab.uniqueComponentIds.size + cab.uniqueToolIds.size,
+        criticalCount: criticalComponentIds.size,
+        borrowedCount: borrowedToolIds.size,
+        maintenanceCount: maintenanceToolIds.size,
+        slots,
+      };
+    });
+
+  return {
+    cabinets: resultCabinets,
+    unassignedComponents,
+    unassignedTools,
+  };
+}
+
 /* ============================== NORMALIZAÇÃO DE VALORES E CÓDIGOS ============================== */
 
 /** Formata número decimal com vírgula brasileira sem zeros supérfluos ("4.70" -> "4,7"). */

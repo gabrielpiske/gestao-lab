@@ -27,6 +27,7 @@ import {
   getToolCategoryLabel,
   parseDrawersInput,
   formatComponentDisplayName,
+  normalizeCabinetKey,
 } from "./catalog-standards.js";
 
 function uid() {
@@ -50,6 +51,7 @@ const microcontrollersCol = collection(db, "microcontrollers");
 const microcontrollerLoansCol = collection(db, "microcontrollerLoans");
 const kitsCol = collection(db, "kits");
 const kitLoansCol = collection(db, "kitLoans");
+const cabinetsCol = collection(db, "cabinets");
 const usersCol = collection(db, "users");
 
 export async function listComponentTypes() {
@@ -1634,6 +1636,183 @@ export async function listActiveAndOverdueLoans(userRole = "ALUNO") {
   });
 
   return activeList;
+}
+
+/* ============================== ARMÁRIOS E GAVETEIROS ============================== */
+
+function sanitizeCabinetPayload(data = {}) {
+  const name = String(data.name || "").trim();
+  if (!name || name.length > 100) {
+    throw new Error("Informe um nome válido para o armário ou gaveteiro (até 100 caracteres).");
+  }
+
+  const kind = data.kind === "GAVETEIRO" ? "GAVETEIRO" : "ARMARIO";
+  const slotPrefix = ["GAVETA", "PRATELEIRA", "DIVISORIA"].includes(data.slotPrefix)
+    ? data.slotPrefix
+    : kind === "GAVETEIRO"
+    ? "GAVETA"
+    : "DIVISORIA";
+
+  const startNumber = Math.floor(Number(data.startNumber ?? 1));
+  if (!Number.isFinite(startNumber) || startNumber < 1 || startNumber > 10000) {
+    throw new Error("A numeração inicial deve estar entre 1 e 10.000.");
+  }
+
+  const totalSlots = Math.floor(Number(data.totalSlots ?? (kind === "GAVETEIRO" ? 72 : 6)));
+  if (!Number.isFinite(totalSlots) || totalSlots < 1 || totalSlots > 300) {
+    throw new Error("A quantidade total de espaços/gavetas deve estar entre 1 e 300.");
+  }
+
+  const defaultCols = kind === "GAVETEIRO" ? 8 : 3;
+  const columns = Math.floor(Number(data.columns ?? defaultCols));
+  if (!Number.isFinite(columns) || columns < 1 || columns > 16) {
+    throw new Error("O número de colunas da grade visual deve estar entre 1 e 16.");
+  }
+
+  const sortOrder = Number.isFinite(Number(data.sortOrder))
+    ? Math.max(0, Math.min(10000, Math.floor(Number(data.sortOrder))))
+    : 50;
+
+  const description = String(data.description || "").trim().slice(0, 300);
+
+  return {
+    name,
+    kind,
+    slotPrefix,
+    startNumber,
+    totalSlots,
+    columns,
+    sortOrder,
+    isDefaultDrawerUnit: Boolean(data.isDefaultDrawerUnit),
+    description: description || null,
+  };
+}
+
+/**
+ * Lista os armários e gaveteiros personalizados cadastrados no Firestore.
+ * Se a coleção ainda não estiver liberada nas regras de produção, retorna [] sem interromper a autodescoberta.
+ */
+export async function listCabinets() {
+  try {
+    const snap = await getDocs(query(cabinetsCol, orderBy("name")));
+    const items = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    items.sort(
+      (a, b) =>
+        (Number(a.sortOrder ?? 100) - Number(b.sortOrder ?? 100)) ||
+        String(a.name || "").localeCompare(String(b.name || ""), "pt-BR", { numeric: true })
+    );
+    return items;
+  } catch (err) {
+    if (err?.code === "permission-denied") {
+      console.warn("Coleção cabinets ainda sem permissão publicada; operando em modo de autodescoberta.");
+      return [];
+    }
+    throw err;
+  }
+}
+
+export async function getCabinet(id) {
+  const snap = await getDoc(doc(db, "cabinets", id));
+  return snap.exists() ? { id: snap.id, ...snap.data() } : null;
+}
+
+export async function createCabinet(data, user) {
+  const clean = sanitizeCabinetPayload(data);
+  const existing = await listCabinets();
+  const targetKey = normalizeCabinetKey(clean.name);
+
+  if (existing.some((c) => normalizeCabinetKey(c.name) === targetKey)) {
+    throw new Error(`Já existe um móvel cadastrado com o nome "${clean.name}".`);
+  }
+
+  // Se este móvel for marcado como Gaveteiro Padrão, desmarca eventual anterior
+  if (clean.isDefaultDrawerUnit) {
+    for (const prev of existing) {
+      if (prev.isDefaultDrawerUnit) {
+        await updateDoc(doc(db, "cabinets", prev.id), {
+          isDefaultDrawerUnit: false,
+          updatedAt: serverTimestamp(),
+          updatedBy: user?.uid || null,
+          updatedByName: user?.name || null,
+        });
+      }
+    }
+  }
+
+  return addDoc(cabinetsCol, {
+    ...clean,
+    createdBy: user?.uid || null,
+    createdByName: user?.name || null,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export async function updateCabinet(id, patch, user) {
+  const current = await getCabinet(id);
+  if (!current) throw new Error("Armário não encontrado.");
+
+  const clean = sanitizeCabinetPayload({ ...current, ...patch });
+  const existing = await listCabinets();
+  const targetKey = normalizeCabinetKey(clean.name);
+
+  if (existing.some((c) => c.id !== id && normalizeCabinetKey(c.name) === targetKey)) {
+    throw new Error(`Já existe outro móvel cadastrado com o nome "${clean.name}".`);
+  }
+
+  if (clean.isDefaultDrawerUnit) {
+    for (const prev of existing) {
+      if (prev.id !== id && prev.isDefaultDrawerUnit) {
+        await updateDoc(doc(db, "cabinets", prev.id), {
+          isDefaultDrawerUnit: false,
+          updatedAt: serverTimestamp(),
+          updatedBy: user?.uid || null,
+          updatedByName: user?.name || null,
+        });
+      }
+    }
+  }
+
+  await updateDoc(doc(db, "cabinets", id), {
+    ...clean,
+    updatedBy: user?.uid || null,
+    updatedByName: user?.name || null,
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export async function deleteCabinet(id) {
+  const current = await getCabinet(id);
+  if (!current) throw new Error("Armário não encontrado.");
+
+  const targetKey = normalizeCabinetKey(current.name);
+  const [components, tools] = await Promise.all([listComponents(), listTools()]);
+
+  const linkedComponents = components.filter((c) => {
+    if (c.cabinet && normalizeCabinetKey(c.cabinet) === targetKey) return true;
+    if (
+      current.isDefaultDrawerUnit &&
+      !c.cabinet &&
+      Array.isArray(c.drawers) &&
+      c.drawers.length > 0
+    ) {
+      return true;
+    }
+    return false;
+  });
+
+  const linkedTools = tools.filter(
+    (t) => t.cabinet && normalizeCabinetKey(t.cabinet) === targetKey
+  );
+
+  const totalLinked = linkedComponents.length + linkedTools.length;
+  if (totalLinked > 0) {
+    throw new Error(
+      `Não é possível excluir "${current.name}" pois existem ${totalLinked} item(ns) alocado(s) nele. Realoque os itens antes de excluir.`
+    );
+  }
+
+  await deleteDoc(doc(db, "cabinets", id));
 }
 
 function toDateOrNull(value) {

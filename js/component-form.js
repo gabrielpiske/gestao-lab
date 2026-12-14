@@ -2,6 +2,7 @@
 import { requireAuth } from "./auth-guard.js";
 import { renderLayout } from "./nav.js";
 import {
+  listCabinets,
   listComponentTypes,
   getComponentType,
   listComponents,
@@ -30,6 +31,7 @@ import {
 
 const componentId = getQueryParam("id");
 const prefillDrawer = getQueryParam("drawer");
+const prefillCabinet = getQueryParam("cabinet");
 const isEditing = !!componentId;
 
 // Criar novo componente exige perfil Docente ou Admin; abrir componente existente permite leitura (inclusive Visitante/Aluno)
@@ -69,10 +71,23 @@ let bypassDuplicateSignature = null;
 await init();
 
 async function init() {
-  componentTypes = await listComponentTypes();
+  const [loadedTypes, loadedCabinets] = await Promise.all([listComponentTypes(), listCabinets()]);
+  componentTypes = loadedTypes;
   typeSelect.innerHTML =
     `<option value="">Selecione o tipo...</option>` +
     componentTypes.map((t) => `<option value="${t.id}">${escapeHtml(t.name)}</option>`).join("");
+
+  const datalistEl = document.getElementById("cabinet-datalist");
+  if (datalistEl && loadedCabinets.length > 0) {
+    const existingOpts = new Set(
+      Array.from(datalistEl.querySelectorAll("option")).map((o) => o.value.trim().toLowerCase())
+    );
+    for (const cab of loadedCabinets) {
+      if (cab.name && !existingOpts.has(cab.name.trim().toLowerCase())) {
+        datalistEl.insertAdjacentHTML("beforeend", `<option value="${escapeHtml(cab.name)}"></option>`);
+      }
+    }
+  }
 
   if (componentTypes.length === 0 && isFaculty) {
     noTypesHint?.classList.remove("d-none");
@@ -105,6 +120,9 @@ async function init() {
     nextDrawerBtn?.classList.remove("d-none");
     saveExitBtn?.classList.remove("d-none");
 
+    if (prefillCabinet) {
+      cabinetInput.value = prefillCabinet;
+    }
     if (prefillDrawer) {
       drawersInput.value = prefillDrawer;
       await refreshCurrentDrawerSummary();

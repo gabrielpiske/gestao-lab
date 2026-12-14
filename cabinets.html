@@ -1,0 +1,361 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Armários · LabTrack</title>
+  <script>document.documentElement.setAttribute('data-bs-theme', localStorage.getItem('labtrack_theme') || 'dark');</script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap"
+    rel="stylesheet"
+  />
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.css" rel="stylesheet">
+  <link href="css/styles.css" rel="stylesheet">
+</head>
+<body>
+  <div id="app-shell">
+    <div style="max-width: 1200px;">
+      <!-- Cabeçalho principal -->
+      <div class="d-flex justify-content-between align-items-start flex-wrap gap-2 mb-3">
+        <div>
+          <h1 class="lt-page-title mb-1">Armários do laboratório</h1>
+          <p class="small text-body-secondary mb-0">
+            Selecione um armário ou gaveteiro para abrir suas divisórias numeradas, consultar o conteúdo e dar baixa rápida.
+          </p>
+        </div>
+        <button type="button" id="new-cabinet-btn" class="btn btn-primary btn-sm d-none">
+          <i class="bi bi-plus-lg me-1"></i> Novo armário
+        </button>
+      </div>
+
+      <!-- Barra de localização nos armários e filtro de ocupação -->
+      <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+        <div class="flex-grow-1" style="max-width: 460px;">
+          <div class="input-group input-group-sm">
+            <span class="input-group-text"><i class="bi bi-search"></i></span>
+            <input
+              type="search"
+              id="cabinet-search-input"
+              class="form-control"
+              placeholder="Localizar nos armários: 1k5, 100uF, LM358, multímetro, nº 19..."
+            >
+            <button type="button" id="clear-cabinet-search-btn" class="btn btn-outline-secondary d-none" title="Limpar busca">
+              <i class="bi bi-x-lg"></i>
+            </button>
+          </div>
+        </div>
+
+        <div class="lt-segmented-control" role="radiogroup" aria-label="Filtrar espaços do armário">
+          <input type="radio" name="slot-filter" id="slot-filter-all" value="ALL" checked>
+          <label for="slot-filter-all">Todos</label>
+
+          <input type="radio" name="slot-filter" id="slot-filter-occupied" value="OCCUPIED">
+          <label for="slot-filter-occupied">Ocupados</label>
+
+          <input type="radio" name="slot-filter" id="slot-filter-empty" value="EMPTY">
+          <label for="slot-filter-empty">Livres</label>
+
+          <input type="radio" name="slot-filter" id="slot-filter-alert" value="ALERT">
+          <label for="slot-filter-alert">Com alerta</label>
+        </div>
+      </div>
+
+      <!-- Estante visual de Armários e Gaveteiros -->
+      <section class="mb-4" aria-label="Móveis do laboratório">
+        <div id="cabinets-shelf-grid" class="lt-cabinet-shelf-grid">
+          <div class="lt-card p-3 small text-body-secondary">Carregando armários...</div>
+        </div>
+      </section>
+
+      <!-- Interior do Armário Aberto (Sequência Numerada Completa) -->
+      <section id="open-cabinet-stage" class="lt-cabinet-stage mb-4 d-none" aria-live="polite">
+        <div class="lt-cabinet-stage-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+          <div>
+            <h2 class="lt-section-heading mb-1" id="open-cabinet-title">Armário selecionado</h2>
+            <p class="small text-body-secondary mb-0" id="open-cabinet-subtitle"></p>
+          </div>
+          <div class="d-flex align-items-center flex-wrap gap-2">
+            <span class="small text-body-secondary lt-tabular" id="open-cabinet-stats"></span>
+            <button type="button" id="edit-open-cabinet-btn" class="btn btn-sm btn-outline-secondary d-none">
+              <i class="bi bi-sliders2 me-1"></i> Configurar móvel
+            </button>
+          </div>
+        </div>
+
+        <div class="lt-cabinet-stage-body">
+          <div id="open-cabinet-slots-grid" class="lt-slot-grid"></div>
+        </div>
+      </section>
+
+      <!-- Itens ainda sem armário/gaveta informados (recolhido por padrão) -->
+      <section id="unassigned-section" class="mb-4 d-none">
+        <div class="accordion" id="unassigned-accordion">
+          <div class="accordion-item">
+            <h2 class="accordion-header">
+              <button
+                class="accordion-button collapsed py-2 px-3 small"
+                type="button"
+                data-bs-toggle="collapse"
+                data-bs-target="#unassigned-collapse"
+                aria-expanded="false"
+                aria-controls="unassigned-collapse"
+              >
+                <i class="bi bi-question-circle text-warning me-2"></i>
+                <span>Itens ainda sem armário ou gaveta definida</span>
+                <span class="badge bg-secondary-subtle text-body border ms-2" id="unassigned-count">0</span>
+              </button>
+            </h2>
+            <div id="unassigned-collapse" class="accordion-collapse collapse" data-bs-parent="#unassigned-accordion">
+              <div class="accordion-body p-3 small" id="unassigned-body"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <!-- Painel Lateral: Gaveta / Divisória Aberta -->
+  <div
+    class="offcanvas offcanvas-end lt-slot-offcanvas"
+    tabindex="-1"
+    id="slot-inspector-offcanvas"
+    aria-labelledby="inspector-slot-title"
+  >
+    <div class="offcanvas-header border-bottom">
+      <div class="min-w-0">
+        <div class="small text-body-secondary text-truncate" id="inspector-cabinet-name">Armário</div>
+        <h2 class="h5 mb-0 fw-bold" id="inspector-slot-title">Gaveta 1</h2>
+      </div>
+      <div class="d-flex align-items-center gap-1 ms-auto">
+        <button
+          type="button"
+          id="inspector-prev-btn"
+          class="btn btn-sm btn-outline-secondary"
+          title="Espaço anterior"
+          aria-label="Abrir espaço anterior"
+        >
+          <i class="bi bi-chevron-left"></i>
+        </button>
+        <button
+          type="button"
+          id="inspector-next-btn"
+          class="btn btn-sm btn-outline-secondary"
+          title="Próximo espaço"
+          aria-label="Abrir próximo espaço"
+        >
+          <i class="bi bi-chevron-right"></i>
+        </button>
+        <button type="button" class="btn-close ms-1" data-bs-dismiss="offcanvas" aria-label="Fechar gaveta"></button>
+      </div>
+    </div>
+
+    <div class="offcanvas-body d-flex flex-column justify-content-between p-0">
+      <div class="p-3 overflow-auto flex-grow-1" id="inspector-body"></div>
+
+      <div id="inspector-faculty-footer" class="border-top p-3 bg-body-tertiary d-none">
+        <div class="small text-body-secondary mb-2">Cadastrar novo item diretamente neste espaço:</div>
+        <div class="d-flex flex-wrap gap-2">
+          <a href="component-form.html" id="inspector-add-component-link" class="btn btn-sm btn-primary flex-grow-1">
+            <i class="bi bi-cpu me-1"></i> Novo componente aqui
+          </a>
+          <a href="tools.html" id="inspector-add-tool-link" class="btn btn-sm btn-outline-secondary flex-grow-1">
+            <i class="bi bi-tools me-1"></i> Nova ferramenta aqui
+          </a>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Dar Baixa / Repor Componente Rapidamente -->
+  <div class="modal fade" id="cab-quick-movement-modal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+      <div class="modal-content">
+        <form id="cab-qm-form">
+          <div class="modal-header">
+            <h5 class="modal-title h6 d-flex align-items-center gap-2">
+              <i class="bi bi-box-arrow-up-right text-primary"></i>
+              <span>Dar baixa ou repor componente</span>
+            </h5>
+            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+          </div>
+          <div class="modal-body">
+            <input type="hidden" id="cab-qm-component-id">
+
+            <div class="lt-drawer-callout mb-3">
+              <div class="d-flex justify-content-between align-items-start flex-wrap gap-2 mb-2">
+                <div>
+                  <div class="small text-body-secondary">Componente selecionado</div>
+                  <div class="fw-bold text-body" id="cab-qm-component-title">Componente</div>
+                </div>
+                <span class="badge bg-body text-body border" id="cab-qm-current-stock">Estoque: 0 un.</span>
+              </div>
+              <div class="small text-primary fw-semibold" id="cab-qm-location"></div>
+            </div>
+
+            <div class="row g-2">
+              <div class="col-6">
+                <label class="form-label" for="cab-qm-type">Operação</label>
+                <select id="cab-qm-type" class="form-select form-select-sm">
+                  <option value="SAIDA" selected>Saída (Dar baixa)</option>
+                  <option value="ENTRADA">Entrada (Reposição)</option>
+                </select>
+              </div>
+              <div class="col-6">
+                <label class="form-label" for="cab-qm-quantity">Quantidade</label>
+                <input type="number" id="cab-qm-quantity" class="form-control form-control-sm" min="1" value="1" required>
+              </div>
+              <div class="col-12">
+                <label class="form-label" for="cab-qm-reason">Motivo</label>
+                <select id="cab-qm-reason" class="form-select form-select-sm"></select>
+              </div>
+              <div class="col-12">
+                <label class="form-label" for="cab-qm-notes">Observações (opcional)</label>
+                <input type="text" id="cab-qm-notes" class="form-control form-control-sm" placeholder="Ex.: Bancada 02 / Aula prática">
+              </div>
+            </div>
+
+            <div id="cab-qm-error" class="alert alert-danger py-2 small mt-3 mb-0 d-none"></div>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button>
+            <button type="submit" id="cab-qm-submit-btn" class="btn btn-sm btn-primary">
+              <i class="bi bi-check2-circle me-1"></i> Confirmar movimentação
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Empréstimo Rápido de Ferramenta -->
+  <div class="modal fade" id="cab-tool-loan-modal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+      <div class="modal-content">
+        <form id="cab-loan-form">
+          <div class="modal-header">
+            <h5 class="modal-title h6">Registrar empréstimo de equipamento</h5>
+            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+          </div>
+          <div class="modal-body">
+            <input type="hidden" id="cab-loan-tool-id">
+            <p class="fw-semibold small mb-3" id="cab-loan-tool-name"></p>
+            <div class="mb-3">
+              <label class="form-label" for="cab-loan-expected-return">Previsão de devolução (opcional)</label>
+              <input type="date" id="cab-loan-expected-return" class="form-control form-control-sm">
+            </div>
+            <div class="mb-2">
+              <label class="form-label" for="cab-loan-notes">Observações (opcional)</label>
+              <textarea id="cab-loan-notes" class="form-control form-control-sm" rows="2" placeholder="Ex.: Uso na bancada 04"></textarea>
+            </div>
+            <div id="cab-loan-error" class="alert alert-danger py-2 small mt-2 mb-0 d-none"></div>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button>
+            <button type="submit" id="cab-loan-submit-btn" class="btn btn-sm btn-primary">Confirmar empréstimo</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Criar ou Configurar Armário / Gaveteiro (Docente e Admin) -->
+  <div class="modal fade" id="cabinet-config-modal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+      <div class="modal-content">
+        <form id="cabinet-config-form">
+          <div class="modal-header">
+            <h5 class="modal-title h6" id="cabinet-config-title">Novo armário</h5>
+            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+          </div>
+          <div class="modal-body row g-3">
+            <input type="hidden" id="cab-cfg-id">
+
+            <div class="col-12">
+              <label class="form-label" for="cab-cfg-name">Nome do armário ou gaveteiro <span class="text-danger">*</span></label>
+              <input
+                type="text"
+                id="cab-cfg-name"
+                class="form-control"
+                maxlength="100"
+                placeholder="Ex.: Armário 1, Armário de Instrumentos, Gaveteiro 2"
+                required
+              >
+            </div>
+
+            <div class="col-6">
+              <label class="form-label" for="cab-cfg-kind">Formato físico</label>
+              <select id="cab-cfg-kind" class="form-select">
+                <option value="ARMARIO">Armário com portas</option>
+                <option value="GAVETEIRO">Gaveteiro numerado</option>
+              </select>
+            </div>
+
+            <div class="col-6">
+              <label class="form-label" for="cab-cfg-slot-prefix">Tipo de divisão interna</label>
+              <select id="cab-cfg-slot-prefix" class="form-select">
+                <option value="PRATELEIRA">Prateleiras numeradas</option>
+                <option value="DIVISORIA">Divisórias numeradas</option>
+                <option value="GAVETA">Gavetas numeradas</option>
+              </select>
+            </div>
+
+            <div class="col-4">
+              <label class="form-label" for="cab-cfg-start-number">Nº inicial</label>
+              <input type="number" id="cab-cfg-start-number" class="form-control" min="1" max="10000" value="1" required>
+            </div>
+
+            <div class="col-4">
+              <label class="form-label" for="cab-cfg-total-slots">Total de espaços</label>
+              <input type="number" id="cab-cfg-total-slots" class="form-control" min="1" max="300" value="6" required>
+            </div>
+
+            <div class="col-4">
+              <label class="form-label" for="cab-cfg-columns">Colunas na tela</label>
+              <input type="number" id="cab-cfg-columns" class="form-control" min="1" max="16" value="3" required>
+            </div>
+
+            <div class="col-12">
+              <label class="form-label" for="cab-cfg-description">Localização ou descrição curta (opcional)</label>
+              <input
+                type="text"
+                id="cab-cfg-description"
+                class="form-control"
+                maxlength="300"
+                placeholder="Ex.: Parede lateral direita · Instrumentação e multímetros"
+              >
+            </div>
+
+            <div class="col-12">
+              <div class="form-check">
+                <input class="form-check-input" type="checkbox" id="cab-cfg-is-default">
+                <label class="form-check-label small" for="cab-cfg-is-default">
+                  Usar como gaveteiro padrão para componentes cadastrados sem nome de armário
+                </label>
+              </div>
+            </div>
+
+            <div id="cab-cfg-error" class="alert alert-danger py-2 small mb-0 d-none"></div>
+          </div>
+          <div class="modal-footer justify-content-between">
+            <div>
+              <button type="button" id="cab-cfg-delete-btn" class="btn btn-sm btn-outline-danger d-none">
+                <i class="bi bi-trash me-1"></i> Excluir móvel
+              </button>
+            </div>
+            <div class="d-flex gap-2 ms-auto">
+              <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button>
+              <button type="submit" id="cab-cfg-submit-btn" class="btn btn-sm btn-primary">Salvar móvel</button>
+            </div>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+  <script type="module" src="js/cabinets.js"></script>
+</body>
+</html>

@@ -10,6 +10,9 @@ import {
   parseDrawersInput,
   formatComponentLocation,
   formatToolLocation,
+  normalizeCabinetKey,
+  parseSlotToken,
+  buildCabinetInventoryMap,
   parseEngineeringValue,
   decodeCapacitorMarking,
   buildComponentStandardization,
@@ -125,5 +128,111 @@ describe("Normalização de Valores Eletrônicos e Marcações Comerciais", () =
     assert.ok(a.name.startsWith("HT12E · "));
     assert.equal(a.location, "Gavetas 70, 72");
     assert.equal(a.duplicateSignature, b.duplicateSignature);
+  });
+});
+
+describe("Mapa Espacial de Armários e Gaveteiros (buildCabinetInventoryMap)", () => {
+  it("unifica variações de nome de armário e extrai números de prateleiras/gavetas", () => {
+    assert.equal(normalizeCabinetKey("Armário 01"), "armario 1");
+    assert.equal(normalizeCabinetKey("  armario   1 "), "armario 1");
+    assert.equal(parseSlotToken("Prateleira 02"), "2");
+    assert.equal(parseSlotToken("Gaveta 04A"), "4A");
+    assert.equal(parseSlotToken("Porta Superior"), "Porta Superior");
+  });
+
+  it("gera sequência numerada completa (ocupadas, críticas e vazias) para Gaveteiro Principal e Armários", () => {
+    const map = buildCabinetInventoryMap({
+      cabinets: [
+        {
+          id: "cab-arm-1",
+          name: "Armário 1",
+          kind: "ARMARIO",
+          slotPrefix: "PRATELEIRA",
+          startNumber: 1,
+          totalSlots: 4,
+          columns: 2,
+        },
+      ],
+      components: [
+        {
+          id: "c-res",
+          componentTypeName: "Resistor",
+          name: "1,5 kΩ · 1/4W · 5%",
+          cabinet: null,
+          drawers: ["20", "30"],
+          quantity: 100,
+          minQuantity: 10,
+          critical: false,
+        },
+        {
+          id: "c-ci-crit",
+          componentTypeName: "Circuito Integrado",
+          name: "LM358N · AmpOp / Comparador · DIP-8",
+          cabinet: null,
+          drawers: ["64"],
+          quantity: 2,
+          minQuantity: 5,
+          critical: true,
+        },
+        {
+          id: "c-no-loc",
+          componentTypeName: "Diodo / Retificador",
+          name: "Retificador · 1N4007",
+          cabinet: null,
+          drawers: [],
+          location: null,
+          quantity: 15,
+          minQuantity: 5,
+          critical: false,
+        },
+      ],
+      tools: [
+        {
+          id: "t-mult",
+          name: "Multímetro Fluke",
+          category: "INSTRUMENTACAO",
+          cabinet: "Armário 01",
+          shelfOrDrawer: "Prateleira 2",
+          status: "DISPONIVEL",
+        },
+      ],
+    });
+
+    assert.equal(map.cabinets.length, 2);
+    assert.equal(map.unassignedComponents.length, 1);
+    assert.equal(map.unassignedComponents[0].id, "c-no-loc");
+
+    // 1. Gaveteiro Principal (72 gavetas numeradas: 3 ocupadas, 69 livres, 2 componentes únicos)
+    const mainDrawer = map.cabinets.find((c) => c.isDefaultDrawerUnit);
+    assert.ok(mainDrawer);
+    assert.equal(mainDrawer.totalSlots, 72);
+    assert.equal(mainDrawer.occupiedSlotsCount, 3);
+    assert.equal(mainDrawer.emptySlotsCount, 69);
+    assert.equal(mainDrawer.componentCount, 2);
+    assert.equal(mainDrawer.criticalCount, 1);
+
+    const slot1 = mainDrawer.slots.find((s) => s.token === "1");
+    const slot20 = mainDrawer.slots.find((s) => s.token === "20");
+    const slot30 = mainDrawer.slots.find((s) => s.token === "30");
+    const slot64 = mainDrawer.slots.find((s) => s.token === "64");
+
+    assert.equal(slot1.isEmpty, true);
+    assert.equal(slot1.state, "EMPTY");
+    assert.equal(slot20.components.length, 1);
+    assert.equal(slot30.components.length, 1);
+    assert.equal(slot64.state, "ALERT");
+
+    // 2. Armário 1 ("Armário 01" da ferramenta converge com "Armário 1" configurado)
+    const arm1 = map.cabinets.find((c) => c.id === "cab-arm-1");
+    assert.ok(arm1);
+    assert.equal(arm1.totalSlots, 4);
+    assert.equal(arm1.toolCount, 1);
+    assert.equal(arm1.occupiedSlotsCount, 1);
+    assert.equal(arm1.emptySlotsCount, 3);
+
+    const prat2 = arm1.slots.find((s) => s.token === "2");
+    assert.equal(prat2.label, "Prateleira 2");
+    assert.equal(prat2.tools.length, 1);
+    assert.equal(prat2.tools[0].id, "t-mult");
   });
 });

@@ -24,6 +24,7 @@ const TARGET_COLLECTIONS = Object.freeze([
 
 const PRESERVED_COLLECTIONS = Object.freeze([
   "users",
+  "cabinets",
   "microcontrollers",
   "microcontrollerLoans",
 ]);

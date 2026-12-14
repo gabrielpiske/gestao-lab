@@ -62,6 +62,18 @@ rules_version = '2';
 //   - items: list (obrigatório, 1..100 componentes vinculados)
 //   - description, targetClass, createdBy, createdByName, createdAt, updatedAt
 //
+// Coleção: cabinets/{cabinetId}
+//   - name: string (obrigatório, 1..100)
+//   - kind: string (obrigatório) - 'GAVETEIRO' | 'ARMARIO'
+//   - slotPrefix: string (obrigatório) - 'GAVETA' | 'PRATELEIRA' | 'DIVISORIA'
+//   - startNumber: number (obrigatório, 1..10000)
+//   - totalSlots: number (obrigatório, 1..300)
+//   - columns: number/null (opcional, 1..16)
+//   - sortOrder: number/null (opcional, 0..10000)
+//   - isDefaultDrawerUnit: bool/null (opcional)
+//   - description: string/null (opcional, <= 300)
+//   - createdBy, createdByName, updatedBy, updatedByName, createdAt, updatedAt
+//
 // Coleção: kitLoans/{loanId}
 //   - userId: string (obrigatório, == request.auth.uid na criação)
 //   - kitId: string (obrigatório, 1..128)
@@ -415,6 +427,31 @@ service cloud.firestore {
         && isOptionalString(data, 'returnNotes', 2000);
     }
 
+    function isValidCabinet(data) {
+      return data.keys().hasAll(['name', 'kind', 'slotPrefix', 'startNumber', 'totalSlots'])
+        && data.keys().hasOnly([
+          'name', 'kind', 'slotPrefix', 'startNumber', 'totalSlots',
+          'columns', 'sortOrder', 'isDefaultDrawerUnit', 'description',
+          'createdAt', 'updatedAt', 'createdBy', 'createdByName',
+          'updatedBy', 'updatedByName'
+        ])
+        && isValidString(data.name, 1, 100)
+        && data.kind in ['GAVETEIRO', 'ARMARIO']
+        && data.slotPrefix in ['GAVETA', 'PRATELEIRA', 'DIVISORIA']
+        && data.startNumber is number && data.startNumber >= 1 && data.startNumber <= 10000
+        && data.totalSlots is number && data.totalSlots >= 1 && data.totalSlots <= 300
+        && isOptionalNumber(data, 'columns', 1, 16)
+        && isOptionalNumber(data, 'sortOrder', 0, 10000)
+        && isOptionalBool(data, 'isDefaultDrawerUnit')
+        && isOptionalString(data, 'description', 300)
+        && isOptionalTimestamp(data, 'createdAt')
+        && isOptionalTimestamp(data, 'updatedAt')
+        && isOptionalString(data, 'createdBy', 128)
+        && isOptionalString(data, 'createdByName', 150)
+        && isOptionalString(data, 'updatedBy', 128)
+        && isOptionalString(data, 'updatedByName', 150);
+    }
+
     function isOperatorItemLoanTransition() {
       return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'currentLoan'])
         && (
@@ -619,6 +656,16 @@ service cloud.firestore {
         ]);
 
       allow delete: if isAdmin();
+    }
+
+    /* ---------------- CABINETS ---------------- */
+    match /cabinets/{cabinetId} {
+      allow read: if isActive();
+      allow create: if isFaculty() && isValidCabinet(request.resource.data);
+      allow update: if isFaculty()
+        && isValidCabinet(request.resource.data)
+        && areImmutableFieldsUnchanged(['createdAt', 'createdBy']);
+      allow delete: if isFaculty();
     }
 
     /* ---------------- BLOQUEIO PADRÃO (DEFAULT DENY) ---------------- */
