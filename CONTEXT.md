@@ -40,6 +40,7 @@ gestao-lab/
 ├── admin-users.html           # Administração de usuários e papéis (Admin)
 ├── admin-types.html           # Tipos de componente e gerador das 10 categorias padronizadas (Admin)
 ├── admin-history.html         # Histórico global unificado, auditoria, CSV e hub de reservas (Admin)
+├── favicon.svg / favicon.ico  # Ícone vetorial e fallback ICO da marca LabTrack nas abas do navegador
 ├── js/
 │   ├── firebase-config.js     # Inicialização Firebase e fallback para emuladores locais
 │   ├── auth-guard.js          # Sessão, perfil, guarda de rotas e avisos não bloqueantes

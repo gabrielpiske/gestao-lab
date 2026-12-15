@@ -98,11 +98,21 @@ try {
   fail(`api/firebase-config.js: erro de sintaxe (${err.message})`);
 }
 
-console.log("\n3. Validando páginas HTML e centralização...");
+console.log("\n3. Validando páginas HTML, favicon e centralização...");
+for (const fav of ["favicon.svg", "favicon.ico"]) {
+  if (!fs.existsSync(path.join(rootDir, fav))) {
+    fail(`Arquivo ${fav} ausente na raiz do projeto.`);
+  } else {
+    pass(`${fav} presente na raiz`);
+  }
+}
 const htmlFiles = fs.readdirSync(rootDir).filter((f) => f.endsWith(".html"));
 for (const htmlFile of htmlFiles) {
   const fullPath = path.join(rootDir, htmlFile);
   const html = fs.readFileSync(fullPath, "utf8");
+  if (!html.includes('href="favicon.svg"')) {
+    fail(`${htmlFile} não referencia favicon.svg no <head>.`);
+  }
   if (html.includes("firebase-firestore.js")) {
     fail(`${htmlFile} importa firebase-firestore.js diretamente no HTML (deve usar js/data.js).`);
   } else {
